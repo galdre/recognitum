@@ -16,4 +16,5 @@
   (cost [] cost)
   (label [] label)
   rec/checks
-  (sold [] shop (some? cost)))
+  ^{:concerns #{shop}}
+  (sold [] (some? cost)))

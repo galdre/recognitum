@@ -10,7 +10,7 @@
   Hidden: how a bundle's checks compile and become vars."
   (:require
    [recognitum.body :as body :refer [fail!]]
-   [recognitum.define.clauses :refer [checks-marker? id-of kind-of parse-clause refuse-duplicates! refuse-meta!
+   [recognitum.define.clauses :refer [checks-marker? id-of kind-of parse-clause place-meta! refuse-duplicates!
                                       resolve-var sourced-reads topo-check! words]]
    [recognitum.select :as select]))
 
@@ -53,6 +53,23 @@
          (assoc c :id (id-of name) :waits wait-ids :input-reads reads
                 :sources sources :fetches? fetches? :run (compile-body (sourced-reads form))))))
 
+(defn- warn-replaced!
+  "Warns for each check of `cs` whose var replaces a var of this namespace other than the same
+  bundle's check of that name. A var that Clojure replaces with its own warning, one referred
+  from another namespace, gets none here; a declared var with no value is free."
+  [ctx bname cs]
+  (let [qname (symbol (str *ns*) (str bname))]
+    (doseq [{:keys [name line]} cs
+            :let [v (.getMapping *ns* name)
+                  cctx (assoc ctx :clause (str "check " name) :line line)]]
+      (cond
+        (= name bname)
+        (body/warn! cctx (str "the check's var replaces the bundle's own var #'" qname))
+
+        (and (var? v) (identical? *ns* (.ns ^clojure.lang.Var v)) (.hasRoot ^clojure.lang.Var v)
+             (not (and (= :check (kind-of v)) (= qname (:bundle @v)))))
+        (body/warn! cctx (str "the check's var replaces " v))))))
+
 (defn defchecks
   "The expansion of `(rec/defchecks bname \"doc\"? [inputs] rec/checks clauses...)`, which
   defines the bundle's var and a var for each check, and evaluates to the bundle's var. `doc` is
@@ -69,7 +86,7 @@
                             " rec/checks and clauses")))
         _ (when-not (checks-marker? checks-marker marker)
             (fail! ctx (str "expected rec/checks after the inputs, got " (pr-str marker))))
-        _ (refuse-meta! ctx marker marker "name")
+        _ (place-meta! ctx (str marker) marker)
         _ (refuse-duplicates! ctx "inputs" inputs)
         parsed (mapv #(parse-clause ctx %) clauses)
         _ (when-let [c (first (filter :override? parsed))]
@@ -80,7 +97,8 @@
         _ (refuse-duplicates! ctx "checks" (map :name parsed))
         fields (into {} (map (juxt identity input-key)) inputs)
         cs (compile-bundle-checks ctx env bname fields names compile-body parsed)
-        _ (topo-check! ctx (map :id cs) (into {} (map (juxt :id :waits)) cs))]
+        _ (topo-check! ctx (map :id cs) (into {} (map (juxt :id :waits)) cs))
+        _ (warn-replaced! ctx bname cs)]
     `(do
        (def ~(named bname doc)
          {:recognitum/kind :bundle
@@ -137,7 +155,8 @@
               (when (and (= (str *ns*) (namespace (symbol v))) (#{:check :bundle} (kind-of v))
                          (not= (:bundle @v) qname))
                 (fail! ctx (str "new name " n " would redefine " (symbol v))))))
-        cs (vals (:checks (copy-bundle b renames qname)))]
+        cs (vals (:checks (copy-bundle b renames qname)))
+        _ (warn-replaced! ctx new-name cs)]
     `(do
        (def ~(named new-name doc) (copy-bundle (deref (var ~(:name b))) '~renames '~qname))
        ~@(emit-check-vars new-name cs)

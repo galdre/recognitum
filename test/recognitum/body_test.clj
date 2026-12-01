@@ -12,6 +12,16 @@
   [s]
   (list 'quote (some-> (get &env s) (.-tag))))
 
+(defmacro local-arg?
+  "Whether `&env` marks the local `s` as an argument, or nil when `s` is no local."
+  [s]
+  (some-> (get &env s) (.-isArg)))
+
+(defmacro expanded
+  "`form` macroexpanded where this macro is expanded, quoted."
+  [form]
+  (list 'quote (macroexpand form)))
+
 (defn- on-file [ks] (into {} (map (fn [k] [k (odd? k)])) ks))
 
 (rec/defproven Probe [n ^String s ^:optional o]
@@ -104,7 +114,7 @@
       (let [override (fn [_] (throw t))
             r (rec/probe Flaky {::n 1} rec/every {flaky override})]
         (is (Thread/interrupted) "after a probe whose override throws")
-        (is (= {:fetch-failed override :cause t} (get-in r [:failed ::on-file :data]))))
+        (is (= {:fetch-failed flaky :cause t} (get-in r [:failed ::on-file :data]))))
       (finally (Thread/interrupted)))))
 
 (defn- strict [ks] {:pre [(every? pos? ks)]} (zipmap ks (repeat true)))
@@ -128,9 +138,10 @@
                 '(recognitum.core/fetch-each on-file [1])
                 '(recognitum.core/extant? x)
                 '(recognitum.core/when-extant x true)]]
-    (is (re-find #"can be used only inside a check body"
-                 (try (binding [*ns* (the-ns 'recognitum.body-test)] (eval form)) ""
-                      (catch clojure.lang.Compiler$CompilerException e (ex-message (ex-cause e)))))
+    (is (= (str "rec/" (name (first form)) " can be used only inside a check body of rec/defproven or"
+                " rec/defchecks: " (pr-str form))
+           (try (binding [*ns* (the-ns 'recognitum.body-test)] (eval form)) ""
+                (catch clojure.lang.Compiler$CompilerException e (ex-message (ex-cause e)))))
         (pr-str form))))
 
 (defn- refusal
@@ -383,7 +394,13 @@
   (doseq [[body msg] [['(= 1 (count ^{:m x} [1])) #"x is used where a check body cannot read it"]
                       ['(do (set! x 1) true) #"set! of x: a check body cannot assign a field"]
                       ['(do (deftype Other [x]) true) #"deftype field x shadows the field x"]
-                      ['(do (def ^{:m x} position-def 1) true) #"x is used where a check body cannot read it"]]]
+                      ['(do (def ^{:m x} position-def 1) true) #"x is used where a check body cannot read it"]
+                      ['(do (deftype MetaInMethod [] Object (toString [_] (str ^{:m x} []))) true)
+                       #"x is used where a check body cannot read it"]
+                      ['(do (deftype* recognitum.body-test/MetaInBareMethod recognitum.body_test.MetaInBareMethod []
+                              (toString [_] (str ^{:m x} [])))
+                            true)
+                       #"x is used where a check body cannot read it"]]]
     (is (re-find msg (str (refusal (list 'rec/defproven 'Unreadable '[x] 'rec/checks (list 'c [] body)))))
         (pr-str body))))
 
@@ -394,6 +411,10 @@
 (def ^:dynamic *position* nil)
 
 (def ^:private ran (atom #{}))
+
+(def ^:private catch "A var named like the head of a catch clause." :catch)
+
+(def ^:private finally "A var named like the head of a finally clause." :finally)
 
 (def ^:private positions
   "Each check's name and an expression that names x in one position only. The first group
@@ -417,6 +438,8 @@
      try-body          (try x (catch Exception _ nil))
      catch-body        (try (throw (Exception.)) (catch Exception _ x))
      finally-body      (try 1 (finally x))
+     try-body-ending-in-catch   (try (vector x catch))
+     try-body-ending-in-finally (try ((if x vector list) finally))
      case-test         (case x 1 :one :other)
      case-default      (case 0 1 :one x)
      case-then         (case 1 1 x :other)
@@ -578,3 +601,34 @@
 (deftest an-input-clause-keeps-metadata-and-map-literals
   (is (instance? Shaped (map->Shaped {::a 1})))
   (is (= [::has-k] (keys (:failed (err #(map->Shaped {::a 2})))))))
+
+(rec/defproven ArgLocals [n]
+  rec/checks
+  (param [] (true? ((fn [p] (local-arg? p)) n)))
+  (rest-param [] (true? ((fn [& r] (local-arg? r)) n)))
+  (fn-name [] (false? ((fn f [] (local-arg? f)))))
+  (let-local [] (false? (let [a n] (local-arg? a))))
+  (letfn-name [] (false? (letfn [(g [] n)] (local-arg? g))))
+  (deftype-field [] (do (deftype ArgField [q] Object (toString [_] (str (local-arg? q))))
+                        (= "false" (str (recognitum.body_test.ArgField. n))))))
+
+(deftest a-body-s-env-marks-as-arguments-only-fn-params-as-the-compiler-does
+  (is (nil? (err #(map->ArgLocals {::n 1})))))
+
+(deftest a-macro-may-expand-a-form-headed-by-any-local-of-a-body
+  (is (nil? (refusal '(rec/defproven ExpandsLocals [n]
+                        rec/checks
+                        (heads [] (let [a n b n c n d n]
+                                    (= '[(a) (b) (c) (d)]
+                                       [(expanded (a)) (expanded (b)) (expanded (c)) (expanded (d))])))))))
+  (is (nil? (err #((ns-resolve 'recognitum.body-test 'map->ExpandsLocals) {::n 1})))))
+
+(deftest a-fn-a-body-builds-binds-each-of-its-params
+  (is (nil? (refusal '(rec/defproven Params [n]
+                        rec/checks
+                        (sum [] (= [n 2 '(3)] ((fn [a b & more] [a b more]) n 2 3)))))))
+  (is (nil? (err #((ns-resolve 'recognitum.body-test 'map->Params) {::n 1})))))
+
+(deftest when-extant-and-defconcern-indent-as-when-does
+  (is (= 1 (:style/indent (meta #'rec/when-extant))))
+  (is (= 1 (:style/indent (meta #'rec/defconcern)))))

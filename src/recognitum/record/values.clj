@@ -75,6 +75,17 @@
   [type]
   (true? (:recognitum.record/unsealed type)))
 
+(defn displaced-value
+  "The refusal of a write to `v`, or of a method called with it, where `v` is a value of the type
+  named `tname` and a later definition has displaced the one `v` belongs to, advising what
+  proves `v` under the current definition of `tname`, or, where `tname` names none, what to do
+  first."
+  [tname v]
+  (let [now (named-now tname)]
+    (displaced-refusal tname v (cond (not (and now (current? now))) :none
+                                     (unsealed? now) :unsealed
+                                     :else :sealed))))
+
 (defn- held-memory
   "What `v`, a value of the unsealed `type`, remembers, or nil where `type` is displaced or
   `v` holds no memory."
@@ -133,7 +144,7 @@
   (when-not (current? type)
     (throw (cond (draft? x) (displaced-draft (:name type))
                  (unsealed? type) (displaced-unsealed (:name type) x)
-                 :else (displaced-refusal (:name type) x)))))
+                 :else (displaced-value (:name type) x)))))
 
 (defn seal
   "Seals `d` against every check, or, where `d` is a value of an unsealed type and `sel` is
@@ -208,8 +219,8 @@
   unknown name. Then:
 
   - for a sealed value, true;
-  - for a draft, false while it holds a key its type does not declare; else what its entries
-    and its memory show;
+  - for a draft, false while it holds a key its type does not declare, and where `sel` is not
+    every and selects nothing in its type; else what its entries and its memory show;
   - for a value of an unsealed type, what its entries and its memory show, and false where
     `sel` is not every and selects nothing in its type.
 
@@ -218,15 +229,15 @@
   [x sel]
   (let [type (when-not (class? x) (type-of x))]
     (if (and type (or (draft? x) (instance? (:recognitum.record/class type) x)) (current? type))
-      (let [nothing (nothing? type sel)
+      (let [nothing (and (nothing? type sel) (not= select/every sel))
             whole? (fn []
                      (let [data (data-of x)]
                        (and (nil? (missing type data))
                             (set/subset? (select/closure type (into (select/select type sel)
                                                                     (select/floor type data)))
                                          (passes-of type x)))))]
-        (cond (draft? x) (and (zero? (.-odd ^Draft x)) (whole?))
-              (unsealed? type) (and (or (= select/every sel) (not nothing)) (whole?))
+        (cond (draft? x) (and (zero? (.-odd ^Draft x)) (not nothing) (whole?))
+              (unsealed? type) (and (not nothing) (whole?))
               :else (sealed? x)))
       false)))
 

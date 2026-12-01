@@ -9,4 +9,5 @@
   (ballot-box-id [] ballot-box-id)
   rec/checks
   (moves [perms/may-cast] true)
-  (perms/may-cast [moves] :override true))
+  ^:override
+  (perms/may-cast [moves] true))

@@ -1,6 +1,5 @@
-;; extra: metadata on a clause's name: the macros read none there, and refuse it.
-;; expect {:report [{:at [8 16] :level :error :names "the name of never"
-;;                   :kondo "^::permission on the name of never: a clause takes no metadata; its concerns and :override go after its waits, as in (never [waits] ::permission body)"}]
+;; extra: a concern's id as a key on a clause's name: the check carries the concern.
+;; expect {:report []
 ;;         :cold :same}
 (ns extra.e53-metadata-on-clause-name (:require [recognitum.core :as rec]))
 (rec/defconcern permission "Checks on the voter's rights.")

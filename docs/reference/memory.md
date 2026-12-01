@@ -13,9 +13,10 @@ proof is a fact about the past in the same way: each check returned `true` the l
 constructor or a write ran it.
 
 `rec/proves?` and `rec/proven-checks` run nothing. `rec/proven-checks` returns the ids of the
-checks that are remembered. `rec/proves?` answers from the memory and from the entries: it is
-false while a required field is absent, and false while a draft holds a key that its type does
-not declare, whatever is remembered.
+checks that are remembered. `rec/proves?` answers from the memory and from the entries.
+Whatever is remembered, it is false while a required field is absent, false while a draft
+holds a key that its type does not declare, and false by a selection other than `rec/every`
+that selects nothing in the type, as [selections.md](selections.md) states.
 
 ```clojure
 (ns depot.parcel
@@ -78,8 +79,11 @@ remembers what it remembered before.
 ;; => #{::to ::kg}
 ```
 
-A run changes the memory only for the checks that it ran. So after a check fails,
-the memory can still hold a check that waits on the failed one. `rec/proven-checks` lists that
+A run changes the memory only for the checks that it ran, with one exception: `rec/recheck`
+and `rec/recheck-all` forget each check that the selection selects and that reads a source,
+and remember it again only where it passes. Such a check that a failed check kept from running
+is therefore forgotten, since the recheck could not run it. So after a check fails, the memory
+can still hold a check that waits on the failed one. `rec/proven-checks` lists that
 check, and `rec/proves?` by it is false, because `rec/proves?` also asks for the checks that
 the selected checks wait on. Here `short-route` waits on `served-town`:
 

@@ -49,20 +49,25 @@ of a type's checks. `guild-licensed` is a **source**, a function that a check bo
   (price  [] "the price is a whole number of pennies" (pos-int? price))
   (taster [] "the taster is named" (non-blank? taster))
 
-  (labelled [] ::shop
+  ^::shop
+  (labelled []
     "the label names every herb"
     (every? #(str/includes? label %) (keys recipe)))
-  (priced [] ::shop
+  ^::shop
+  (priced []
     "the potion has a price"
     (rec/extant? price))
-  (licensed [] ::shop
+  ^::shop
+  (licensed []
     "the guild licenses every herb"
     (every? true? (vals (rec/fetch-each guild-licensed (keys recipe)))))
 
-  (tasted [] ::court
+  ^::court
+  (tasted []
     "a taster drank it first"
     (rec/extant? taster))
-  (fit-for-the-queen [] ::court
+  ^::court
+  (fit-for-the-queen []
     "it holds nothing the queen cannot abide"
     (not-any? the-queen-cannot-abide (keys recipe))))
 
@@ -76,7 +81,8 @@ of a type's checks. `guild-licensed` is a **source**, a function that a check bo
 ```
 
 Each context asks for the shape check of every field, and for the checks of its own concern
-and not of the other. The potion is then made, filled in, and sealed for one place at a time:
+and not of the other. The potion is then made, filled in, and proven for one place at a time
+with `rec/seal`, which never makes it a sealed value:
 
 ```clojure
 (def brewed (map->Potion {::name "Draught of Courage"
@@ -223,7 +229,7 @@ refused. `Label` below has no check that carries `shop`:
 (rec/selects-nothing? shop Label)
 ;; => true
 (rec/seal label shop)
-;; ExceptionInfo: apothecary.potion/Label has no check that carries :apothecary.potion/shop, so a seal by it would prove nothing. If a check of Label should carry it, give that check its flag after its waits. If Label has nothing to prove for it, give Label a check that carries it and passes, as in (nothing-to-prove [] :apothecary.potion/shop "Why Label has nothing to prove." true)
+;; ExceptionInfo: apothecary.potion/Label has no check that carries :apothecary.potion/shop, so a seal by it would prove nothing. If a check of Label should carry it, write it in that check's metadata, as in ^{:concerns #{:apothecary.potion/shop}} (check [waits] body). If Label has nothing to prove for it, give Label a check that carries it and passes, as in ^{:concerns #{:apothecary.potion/shop}} (nothing-to-prove [] "Why Label has nothing to prove." true)
 (rec/proves? label shop)
 ;; => false
 (rec/check label shop)
@@ -241,7 +247,8 @@ that carries the concern and passes:
 (rec/defproven-in Ribbon [color]
   rec/checks
   (color [] "the color is named" (non-blank? color))
-  (sold-as-it-is [] ::shop "the shop asks nothing of a ribbon" true))
+  ^::shop
+  (sold-as-it-is [] "the shop asks nothing of a ribbon" true))
 
 (def ribbon (map->Ribbon {::color "red"}))
 

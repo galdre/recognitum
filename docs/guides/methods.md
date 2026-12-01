@@ -67,8 +67,10 @@ body...)`.
   both.
 - **A method changes a value by writing to it.** `escalate` calls `assoc` on `this`, and the
   write runs the checks that read the priority, so the method returns a sealed value or
-  throws. A method body cannot call `map->Ticket` or `->Ticket`: such a method does not
-  compile.
+  throws. A method body cannot call `map->Ticket` or `->Ticket`: the constructors are not
+  defined while the methods compile, so a first definition of such a type does not compile.
+  At a REPL where the type is already defined, the same form compiles, and its file still does
+  not load in a fresh process.
 - **The type's name in a method body is the value's class.** `(instance? Ticket x)` works
   there. The name takes no type hint.
 
@@ -120,7 +122,7 @@ throws `UnsupportedOperationException`. Above, `Ticket` gives no `archive`:
 ;; UnsupportedOperationException: no function implements archive
 ```
 
-One kind of protocol method is an exception: a method that a map already has, with the same
+One kind of protocol method behaves differently: a method that a map already has, with the same
 name and the same number of arguments, such as `size` with no argument or `valAt` with one. A
 section has to leave such a method out, because the definition refuses it, as the next section
 says. A call of the protocol's function with an instance of the type then does not reach a method
@@ -130,9 +132,9 @@ has.
 
 ## What a definition refuses
 
-An instance of the type is also a map, and the definition refuses a method section that would clash with the
-map. Each refusal leaves nothing defined, and its message says what to change. Among the
-refusals:
+An instance of the type is also a map, and the definition refuses a method section that would
+clash with the map. A refused form defines nothing: an earlier definition of the name stays
+current. The message says what to change. Among the refusals:
 
 - **A protocol method that a map already has**, such as `size` or `count` with no argument, or
   `valAt` with one. Rename the method, or extend the protocol to the type from outside the
@@ -142,8 +144,8 @@ refusals:
 - **`equals` and `hashCode`**, a method that the section's protocol or interface does not
   declare, and a method that more than one method of an interface matches. Type hints on the
   parameters choose among an interface's methods of one arity: `(tag [this ^String s] ...)`.
-- **Interfaces that cannot be implemented together.** Four cases: two interfaces that give
-  default bodies of one method, where the type does not give that method; two interfaces
+- **Interfaces that clash with each other or with a map's.** Four cases: two interfaces that
+  give default bodies of one method, where the type does not give that method; two interfaces
   whose methods differ only in return type; `java.util.function.Predicate` or
   `java.util.function.BiConsumer`, which the library implements in a class of its own that it
   generates for the type; and an interface whose `print-method` entry Clojure prefers to a

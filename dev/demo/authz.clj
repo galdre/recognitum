@@ -21,11 +21,13 @@
   (amount   [] "the amount is a positive whole number of cents" (pos-int? amount))
   (note     [] "the note is text" (string? note))
 
-  (may-refund [] ::access
+  ^::access
+  (may-refund []
     "the actor holds the refund grant for the order"
     (true? (rec/fetch perms/allowed [actor :refund order-id])))
 
-  (within-limit [may-refund] ::access
+  ^::access
+  (within-limit [may-refund]
     "the amount is within the actor's refund limit"
     (<= amount (or (rec/fetch perms/refund-limit actor) 0))))
 
@@ -61,8 +63,9 @@
 
 (defn valid-on-the-day
   "What each of `refunds`, maps of a Refund's fields as the refunds table stores them, answers
-  under the grants and limits of an earlier day: true or a report. `snapshot` holds that day's
-  `:grants`, a set of `[user action order-id]`, and `:limits`, a map from user to cents."
+  under the grants and limits of an earlier day: true or a report. The second argument holds
+  that day's `:grants`, a set of `[user action order-id]`, and `:limits`, a map from user to
+  cents."
   [refunds {:keys [grants limits]}]
   (rec/probe-all Refund refunds rec/every
                  ;; Both sources are answered from the snapshot, in the shape the service

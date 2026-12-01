@@ -10,4 +10,5 @@
   renamed (label [] subtitle)
   rec/checks
   (after-named [extra.e24-override-of-copy-no-cycle/named] (some? title))
-  (extra.e24-override-of-copy-no-cycle/retitled [after-named] :override (string? subtitle)))
+  ^:override
+  (extra.e24-override-of-copy-no-cycle/retitled [after-named] (string? subtitle)))

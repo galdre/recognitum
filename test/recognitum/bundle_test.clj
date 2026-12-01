@@ -62,7 +62,8 @@
                      (voter [] cast-by)
                      (ballot-box-id [] stored-ballot-box-id)
                      rec/checks
-                     (perms/stored-may-cast [] :override false))))
+                     ^:override
+                     (perms/stored-may-cast [] false))))
         make @(ns-resolve 'recognitum.example.ballot 'map->Gated)]
     (is (instance? T (make {::ballot/id 1})) "skipped where the gate field is absent")
     (is (contains? (failed #(make {::ballot/id 1 ::ballot/stored-ballot-box-id 1})) ::perms/stored-may-cast))))
@@ -123,6 +124,35 @@
       (is (= [:y] @clause-runs))
       (is (thrown-with-msg? IllegalStateException #"unlucky" (rec/check d x-positive))))))
 
+(def ^:private body-runs (atom []))
+
+(rec/defchecks nil-tolerant [z]
+  rec/checks
+  (z-nil-or-positive [] (swap! body-runs conj z) (or (nil? z) (pos? z))))
+
+(rec/defproven Boom [c]
+  nil-tolerant
+  (z [] (if (= -13 c) (throw (ex-info "boom" {:my :data})) c))
+  rec/checks
+  (c [] (int? c)))
+
+(deftest an-ex-info-from-a-clause-that-is-not-an-absent-read-propagates
+  (testing "a clause that answers runs the check"
+    (reset! body-runs [])
+    (is (instance? Boom (map->Boom {::c 1})))
+    (is (= [1] @body-runs)))
+  (testing "sealing propagates the clause's exception and runs no check body"
+    (reset! body-runs [])
+    (let [e (try (map->Boom {::c -13}) nil (catch clojure.lang.ExceptionInfo e e))]
+      (is (= "boom" (ex-message e)))
+      (is (= {:my :data} (ex-data e))))
+    (is (= [] @body-runs)))
+  (testing "checking a draft propagates it too"
+    (reset! body-runs [])
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                          (rec/check (into (rec/draft Boom) {::c -13}) z-nil-or-positive)))
+    (is (= [] @body-runs))))
+
 (defn- refusal [form]
   (try (binding [*ns* (the-ns 'recognitum.bundle-test)] (eval form)) nil
        (catch clojure.lang.Compiler$CompilerException e (:message (ex-data (ex-cause e))))))
@@ -155,17 +185,17 @@
 
 (deftest a-qualified-clause-replaces-a-bundle-check-only-when-marked
   (is (= (str "recognitum.bundle-test/x-positive is qualified:"
-              " write :override after its waits to replace that bundle check")
+              " write ^:override on the clause to replace that bundle check")
          (refusal '(rec/defproven Unmarked [a b]
                      positives (x [] a) (y [] b)
                      rec/checks (recognitum.bundle-test/x-positive [] true)))))
   (is (= ":override needs a qualified bundle check, got x-positive"
          (refusal '(rec/defproven Plain [a b]
                      positives (x [] a) (y [] b)
-                     rec/checks (x-positive [] :override true)))))
+                     rec/checks ^:override (x-positive [] true)))))
   (is (nil? (refusal '(rec/defproven Marked [a b]
                         positives (x [] a) (y [] b)
-                        rec/checks (recognitum.bundle-test/x-positive [] :override true))))
+                        rec/checks ^:override (recognitum.bundle-test/x-positive [] true))))
       "marked, the override is accepted"))
 
 (deftest two-input-clauses-of-one-name-are-refused
@@ -198,3 +228,21 @@
          (refusal '(rec/defcopy third-cast-into-box perms/cast-into-box
                      {box-exists third-box-exists may-cast other-may-cast}))))
   (is (= `other-cast-into-box (:bundle other-may-cast)) "the other bundle's check is unchanged"))
+
+(deftest an-override-written-on-a-bundle-s-own-check-is-refused
+  (is (= (str ":override on always: a bundle's check replaces no check; :override is for a clause of a type"
+              " that replaces a check of a bound bundle")
+         (refusal '(rec/defchecks override-in-a-bundle [id] rec/checks ^:override (always [] (some? id))))))
+  (is (= (str ":override on earlier: a bundle's check replaces no check; :override is for a clause of a type"
+              " that replaces a check of a bound bundle")
+         (refusal '(rec/defchecks overrides-in-a-bundle [id] rec/checks
+                     ^:override (earlier [] (some? id)) ^:override (later [] (some? id)))))
+      "the first of them"))
+
+(deftest a-bundle-s-clauses-are-each-read-before-an-override-among-them-is-refused
+  (is (= "a clause is (name [waits] \"doc\"? body): (shapeless \"waits\" true)"
+         (refusal '(rec/defchecks override-then-shapeless [id] rec/checks
+                     ^:override (always [] (some? id)) (shapeless "waits" true)))))
+  (is (= "bodiless has no body"
+         (refusal '(rec/defchecks override-then-bodiless [id] rec/checks
+                     ^:override (always [] (some? id)) (bodiless []))))))

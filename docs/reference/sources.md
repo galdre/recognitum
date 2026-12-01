@@ -51,8 +51,11 @@ in its wait vector: it runs only after they have passed. Within one run that doe
 - A source is asked for exactly the keys of the reads that running checks reach. A read in a
   branch that is not taken asks nothing, and neither does a read in a check that does not run.
 - A source is called no more times than the longest chain of reads along any path of waits,
-  each `rec/fetch` or `rec/fetch-each` being one link. Reads that do not depend on one
-  another's answers go out in the same call.
+  each `rec/fetch` or `rec/fetch-each` being one link. A source is called once for all the
+  reads that are waiting on it at one time, so reads in different checks, or of different
+  values, that do not depend on one another's answers go out in the same call. A check body
+  runs in order and stops at each read until the read's answer is known, so two reads in one
+  body go out in two calls, even where neither depends on the other's answer.
 
 How much one run covers depends on the call. In the table, a **draft** is an unchecked map of a
 type, made with `rec/draft`:
@@ -129,11 +132,11 @@ that read no source:
 Two ways give a check another answer than the source's:
 
 - **The fourth argument of `rec/probe` and `rec/probe-all`**, which their docstrings name
-  `overrides`, maps a source to a function of the same shape. The function is an **override**
-  of the source: for that call only, every read of the source calls the function, and the source
-  is not called. No other run, on this thread or another, sees the function, and nothing
-  remembers the answer. Where the function fails, the failure data names the function, not the
-  source, under `:fetch-failed`.
+  `overrides`, is a map, or nil. It maps a source to a function of the same shape. The function
+  is an **override** of the source: for that call only, every read that finds the override, as
+  the next section states, calls the function, and the source is not called. No other run, on this thread or another, sees the function, and nothing
+  remembers the answer. Where the function fails, the failure data names the source under
+  `:fetch-failed`, as it does without the override.
 - **`with-redefs` on the source's var** replaces the source for every thread while it is in
   force, since a body reads a source through its var. A draft that is checked under it
   remembers the pass afterward: see [memory.md](memory.md). It suits a test in which no
@@ -150,6 +153,33 @@ Two ways give a check another answer than the source's:
   (rec/sealed? (map->Recipe {::ingredient "saffron" ::grams 1})))
 ;; => true
 ```
+
+### Which read an override answers
+
+A read finds the override whose key is equal to the value of the read's source expression
+when the read runs. `(rec/fetch on-shelf k)` finds the override under the function that the
+var `on-shelf` holds at that moment, and `(rec/fetch #'on-shelf k)` finds the override under
+the var `#'on-shelf`. A function is equal only to itself, so:
+
+- an override under the function does not answer a read of the var, and an override under the
+  var does not answer a read of the function;
+- once the var holds a new function, as after `on-shelf` is defined again, an override under
+  the function it held before answers no read.
+
+An override that no read finds is ignored: the probe neither calls it nor refuses it. So one
+map of overrides may serve several types, each of which reads only some of its sources.
+`Recipe` reads `on-shelf` as a function, so an override under the var is ignored, and the
+source is called:
+
+```clojure
+(calls-by #(rec/probe Recipe {::ingredient "saffron" ::grams 1}
+                      rec/every
+                      {#'on-shelf (fn [ingredients] (zipmap ingredients (repeat 1000)))}))
+;; => [[:on-shelf ["saffron"]]]
+```
+
+Overrides that are neither a map nor nil, such as a vector of pairs, are refused before any
+check runs: the probe throws an `ex-info` whose `:error` is `:recognitum/not-a-map`.
 
 ## Not promised
 

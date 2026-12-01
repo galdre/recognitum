@@ -20,7 +20,8 @@
 (rec/defproven Payment [amount ^:optional note]
   rec/checks
   (amount [] (ran! ::amount) (pos-int? amount))
-  (under-limit [] authorized (ran! ::under-limit) (< amount 100)))
+  ^{:concerns #{authorized}}
+  (under-limit [] (ran! ::under-limit) (< amount 100)))
 
 (rec/defproven Holder [held n]
   rec/checks
@@ -101,7 +102,8 @@
           (is (= [true []] (outcome #(rec/proves? e rec/every))))
           (is (= #{::authorized} (rec/proven-concerns e)))
           (doseq [sel sels]
-            (is (true? (rec/proves? e sel)) (pr-str sel))))))
+            (is (= (not= (rec/union) sel) (rec/proves? e sel))
+                "true for each selection but (rec/union), which selects nothing")))))
     (testing "an unknown name throws for such a draft too: the selection is read first"
       (is (= :recognitum/unknown-name (first (outcome #(rec/proves? d ::typo))))))))
 
@@ -120,6 +122,7 @@
              ["into" (into d {:admin? true}) false]
              ["conj" (conj d [:admin? true]) false]
              ["a write of the key again" (assoc (assoc d :admin? true) :admin? false) false]
+             ["a write of the key again, then the key removed" (dissoc (assoc (assoc d :admin? true) :admin? false) :admin?) true]
              ["the declared optional field" (assoc d ::note "n") true]
              ["a draft under the key" (assoc d :scratch (rec/draft Payment)) false]
              ["with-meta" (with-meta (assoc d :admin? true) {:m 1}) false]

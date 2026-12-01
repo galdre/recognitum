@@ -990,3 +990,14 @@
       (is (= [:x 1 2] (g :x 1 2)) "the gate reaches the write's three-argument arity")
       (is (thrown? clojure.lang.ArityException (g v {:a 2})) "and no other")
       (is (thrown? clojure.lang.ArityException (g v))))))
+
+(deftest plain-map-keeps-a-plain-map-and-copies-any-other-as-into-makes-it
+  (let [small {:a 1}
+        big (apply array-map (range 20))
+        eight (into (sorted-map) (map vector (range 8) (range 8)))
+        nine (with-meta (into (sorted-map) (map vector (range 9) (range 9))) {:m 1})]
+    (is (identical? small (proof/plain-map small)) "an array map as it is")
+    (is (= (seq big) (seq (proof/plain-map big))) "an array map of more than eight entries, in its order")
+    (doseq [m [eight nine]]
+      (is (= (seq (into {} m)) (seq (proof/plain-map m))) (str (count m) " entries, in the order into {} gives"))
+      (is (= (meta m) (meta (proof/plain-map m)))))))

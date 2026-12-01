@@ -41,12 +41,12 @@
           recognitum.record.walk     #{recognitum.proof recognitum.record.draft recognitum.record.reports
                                        recognitum.record.runs recognitum.record.selection recognitum.record.types
                                        recognitum.record.values recognitum.select}
-          ;; names the guard macros of recognitum.record.views in each definition's expansion
           recognitum.define.clauses  #{recognitum.body recognitum.record.probe}
           recognitum.define.methods  #{recognitum.body recognitum.define.clauses}
           recognitum.define.bundles  #{recognitum.body recognitum.define.clauses recognitum.select}
           recognitum.define.checks   #{recognitum.body recognitum.define.bundles recognitum.define.clauses
                                        recognitum.define.methods recognitum.record}
+          ;; names the guard macros of recognitum.record.views in each definition's expansion
           recognitum.define          #{recognitum.body recognitum.define.checks recognitum.define.clauses
                                        recognitum.define.methods recognitum.record recognitum.record.types
                                        recognitum.record.values recognitum.record.views}}
@@ -83,6 +83,7 @@
          recognitum.check-test                      #{recognitum.core recognitum.engine.runner recognitum.engine.waves
                                                       recognitum.example.ballot recognitum.example.db recognitum.example.perms
                                                       demo.heist}
+         recognitum.check-var-test                  #{recognitum.core}
          recognitum.corpus-test                     #{}
          recognitum.demo-test                       #{recognitum.core demo.authz demo.guild demo.heist demo.heist-run
                                                       demo.orders demo.permissions demo.potion demo.potion-run}
@@ -110,8 +111,8 @@
          recognitum.wide-test                       #{recognitum.core}
          ;; reads a source through recognitum.record.probe/sourced to show it allocates nothing
          recognitum.probe-test                      #{recognitum.core recognitum.record.probe}
-         recognitum.flag-place-test                 #{recognitum.core}
-         ;; counts the calls of recognitum.record/selected to show that emptiness is worked out once per type
+         recognitum.concern-metadata-test           #{recognitum.core}
+         ;; counts the calls of recognitum.record.selection/selected to show that emptiness is worked out once per type
          recognitum.empty-selection-test            #{recognitum.core recognitum.record.selection}
          recognitum.redefinition-test               #{recognitum.core}
          recognitum.displaced-test                  #{recognitum.core}

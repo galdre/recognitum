@@ -110,3 +110,31 @@
         (is (false? (rec/sealed? v2)))
         (is (= :recognitum/displaced-constructor (:error (err #(@(.findInternedVar ^clojure.lang.Namespace held 'map->X) {a 1}))))))
       (finally (remove-ns nsym)))))
+
+;;; ---- a defrecord of the type's name between two definitions
+
+(deftest a-defrecord-of-the-name-between-two-definitions-leaves-the-earlier-one-displaced
+  "Define X (D1) and make a value; evaluate `(defrecord X [a])` in the namespace, which maps
+  the name to another class; define X again (D2). Whether or not the `defrecord` came between,
+  the value of D1 is not sealed, a write to it is refused, and D1's `map->X` refuses."
+  (doseq [[label between] [["nothing between the definitions" nil]
+                           ["a defrecord of the name between the definitions" '(defrecord X [a])]]]
+    (let [n (scratch-ns "between")
+          nsym (ns-name n)
+          a (a-of n)]
+      (try
+        (define-in n '(int? a))
+        (let [held-make @(ns-resolve n 'map->X)
+              type-class (ns-resolve n 'X)
+              v1 (held-make {a 1})]
+          (is (true? (rec/sealed? v1)) label)
+          (when between
+            (binding [*ns* n] (eval between))
+            (is (not (identical? type-class (ns-resolve n 'X))) "premise: the name no longer names the type's class"))
+          (define-in n '(int? a))
+          (is (false? (rec/sealed? v1)) label)
+          (is (false? (rec/proves? v1 rec/every)) label)
+          (is (= :recognitum/displaced (:error (err #(assoc v1 a 2)))) label)
+          (is (= :recognitum/displaced-constructor (:error (err #(held-make {a 1})))) label)
+          (is (true? (rec/sealed? (@(ns-resolve n 'map->X) {a 1}))) "the current definition makes sealed values"))
+        (finally (remove-ns nsym))))))

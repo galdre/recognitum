@@ -33,7 +33,7 @@ A report is a map with these keys:
 | `:failed` | A map from the id of each failed check to a map of `:data`, `:blocked` and, where the check has a docstring, `:doc`. | Always. |
 | `:blocked` | The ids of the checks that did not run because a check they wait on failed. | Always. |
 | `:missing` | The keys of the absent required fields. | Where there are any. In a report of `rec/check`, `rec/recheck` or a probe, those whose presence the selection asks. |
-| `:pulled-back` | For each failed check that a `rec/except` removed and a wait ran anyway, the checks that waited on it under `:waited-on-by`, and a `:hint`. | Where there are any. |
+| `:pulled-back` | For each failed or blocked check that a `rec/except` removed and that a check of the run waits on, the checks that waited on it under `:waited-on-by`, and a `:hint`. | Where there are any. |
 | `:undeclared` | The keys of the map that the type does not declare. | In a report of `rec/probe` or `rec/probe-all`, where there are any. |
 
 Under a failed check, `:data` is the check's **failure data**: what its body returned in place
@@ -147,13 +147,16 @@ A **displaced definition** is a definition of a type that a later definition rep
 The docstring of each function names the keywords that the function throws and the condition
 for each.
 
-Three throws carry no `:error`, because they are not `ex-info`:
+These throws carry no `:error`, because they are not `ex-info`:
 
 - `empty` of a value or of a draft throws `UnsupportedOperationException`.
 - The class's own constructor, `(T. ...)`, throws `SecurityException`.
 - A body macro (`rec/fetch`, `rec/fetch-each`, `rec/extant?`, `rec/when-extant`) written
   outside a check body throws `IllegalStateException` when the form expands, as the cause of
   the compiler's exception.
+- A call of a method that a type's protocol or interface declares and the definition does not
+  give throws `UnsupportedOperationException`, or in one case `AbstractMethodError`:
+  [defproven.md](defproven.md#method-sections) states both.
 
 ## Not promised
 

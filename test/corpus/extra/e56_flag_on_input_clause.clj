@@ -1,6 +1,5 @@
-;; extra: a concern after an input clause's waits: an input clause runs no check, and takes no flags.
-;; expect {:report [{:at [11 13] :level :error :names "on input clause voter of cast-into-box"
-;;                   :kondo "::permission on input clause voter of cast-into-box: an input clause takes no concern or :override; they go after a check's waits"}]
+;; extra: a concern right after an input clause's waits, with more forms after it: a form of the input clause's body, and nothing is reported.
+;; expect {:report []
 ;;         :cold :same}
 (ns extra.e56-flag-on-input-clause (:require [recognitum.core :as rec]))
 (rec/defconcern permission "Checks on the voter's rights.")

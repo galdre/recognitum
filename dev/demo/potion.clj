@@ -24,20 +24,25 @@
   (price  [] "the price is a whole number of pennies" (pos-int? price))
   (taster [] "the taster is named" (non-blank? taster))
 
-  (labelled [] ::shop
+  ^::shop
+  (labelled []
     "the label names every herb"
     (every? #(str/includes? label %) (keys recipe)))
-  (priced [] ::shop
+  ^::shop
+  (priced []
     "the potion has a price"
     (rec/extant? price))
-  (licensed [] ::shop
+  ^::shop
+  (licensed []
     "the guild licenses every herb"
     (every? true? (vals (rec/fetch-each guild/licensed (keys recipe)))))
 
-  (tasted [] ::court
+  ^::court
+  (tasted []
     "a taster drank it first"
     (rec/extant? taster))
-  (fit-for-the-queen [] ::court
+  ^::court
+  (fit-for-the-queen []
     "it holds nothing the queen cannot abide"
     (not-any? the-queen-cannot-abide (keys recipe))))
 

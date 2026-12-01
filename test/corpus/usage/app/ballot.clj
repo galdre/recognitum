@@ -29,7 +29,8 @@
     "a spoiled ballot is not edited"
     (or (not (rec/extant? stored-spoiled)) (not stored-spoiled)))
 
-  (moves-only-where-allowed [perms/may-cast perms/stored-may-cast] ::perms/permission ; bundle checks
+  ^::perms/permission
+  (moves-only-where-allowed [perms/may-cast perms/stored-may-cast] ; bundle checks
     "a move needs the right to cast into both ballot boxes"
     true)
 

@@ -12,6 +12,7 @@
   (ballot-box-id [] ballot-box-id)
   rec/checks
   (label [] (non-blank? label))
-  (perms/may-cast [perms/box-exists] :override ; keeps the id and the concern
+  ^:override
+  (perms/may-cast [perms/box-exists] ; keeps the id and the concern
     "tallies also allow the ballot box's tellers"
     (db/can-tally? counted-by (rec/fetch db/ballot-boxes ballot-box-id))))

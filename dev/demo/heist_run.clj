@@ -71,7 +71,7 @@
   (show (rec/probe Heist (assoc crew-of-three ::h/crew #{"Charlie" "Stella" "Lyle" "Steve"})
                    rec/every {house/vetted (fn [names] (zipmap names (repeat true)))}))
 
-  (println "-- a form's mistakes, all at once, as messages; the constructor stops at the first\n")
+  (println "-- a form's mistakes, all at once, as messages; a seal stops at the key a Heist does not have\n")
   (let [form {::h/name "Job" ::h/crew #{"Charlie" "Steve"} ::h/cuts {"Charlie" 9} ::h/gettaway "Rob"}]
     (show (h/form-errors form))
     (show (h/plan-from-form form))

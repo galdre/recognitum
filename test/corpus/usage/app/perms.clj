@@ -11,7 +11,8 @@
     "the ballot box is on file"
     (some? (rec/fetch db/ballot-boxes ballot-box-id)))
 
-  (may-cast [box-exists] ::permission
+  ^::permission
+  (may-cast [box-exists]
     "the voter may cast into the ballot box"
     (db/can-cast? voter (rec/fetch db/ballot-boxes ballot-box-id))))   ; voter absent: throws, so fails
 

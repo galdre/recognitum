@@ -2,7 +2,8 @@
   "A selection that selects nothing in a type: no check of the type, and no required field's
   presence. A seal of a value of a `defproven-in` type by such a selection, other than
   `rec/every`, is refused before any check runs, in `seal` and `seal-all` alike, and `proves?`
-  by it is false. Drafts, sealed values, the runs and the probes answer as for any selection.
+  by it is false, as is `proves?` of a draft by it. A draft's other operations, sealed values,
+  the runs and the probes answer as for any selection.
   `rec/selects-nothing?` asks it."
   (:require
    [clojure.string :as str]
@@ -31,7 +32,7 @@
 
 (defn- err [f] (try (f) nil (catch clojure.lang.ExceptionInfo e e)))
 
-;; The writer of Grant forgot the flag on `allowed`: meant (allowed [] permission ...).
+;; The writer of Grant forgot the concern of `allowed`: meant ^{:concerns #{permission}} (allowed [] ...).
 (rec/defproven-in Grant [actor action]
   rec/checks
   (actor [] (ran! ::actor) (string? actor))
@@ -40,7 +41,8 @@
 (rec/defproven-in Order [buyer verb]
   rec/checks
   (buyer [] (ran! ::buyer) (string? buyer))
-  (may-order [] permission (ran! ::may-order) (= verb :read)))
+  ^{:concerns #{permission}}
+  (may-order [] (ran! ::may-order) (= verb :read)))
 
 (rec/defproven-in Label [text]
   rec/checks
@@ -49,12 +51,14 @@
 (rec/defproven-in OpenLabel [caption]
   rec/checks
   (caption [] (ran! ::caption) (string? caption))
-  (anyone-may-read [] permission "Anyone may read a label." (ran! ::anyone-may-read) true))
+  ^{:concerns #{permission}}
+  (anyone-may-read [] "Anyone may read a label." (ran! ::anyone-may-read) true))
 
 (rec/defproven-in Crate [label qty]
   rec/checks
   (qty [] (ran! ::qty) (int? qty))
-  (may-ship [] permission (ran! ::may-ship) (pos? qty)))
+  ^{:concerns #{permission}}
+  (may-ship [] (ran! ::may-ship) (pos? qty)))
 
 (rec/defproven-in Bare [^:optional e])
 
@@ -73,7 +77,7 @@
    spare spare-int (rec/reading ::text)])
 
 (deftest a-seal-by-a-concern-no-check-carries-is-refused-test
-  (testing "the forgotten flag: nothing runs, nothing is written, and the error says why"
+  (testing "the forgotten concern: nothing runs, nothing is written, and the error says why"
     (let [g (map->Grant {::actor "a" ::action :write})
           [r runs] (ran #(rec/seal g permission))
           msg (ex-message (err #(rec/seal g permission)))]
@@ -84,8 +88,8 @@
       (is (str/includes? msg (str 'recognitum.empty-selection-test/Grant)))
       (is (str/includes? msg (str ::permission)))
       (is (str/includes? msg "carries"))
-      (is (str/includes? msg "flag"))
-      (is (str/includes? msg (str "(nothing-to-prove [] " ::permission)))))
+      (is (str/includes? msg "metadata"))
+      (is (str/includes? msg (str "^{:concerns #{" ::permission "}} (nothing-to-prove []")))))
   (testing "every way of selecting nothing, whatever the value holds or has passed"
     (doseq [sel selects-nothing-in-grant
             m [{::actor "a" ::action :read} {::actor 1} {}]
@@ -186,11 +190,11 @@
       (is (= [true {}] (ran #(rec/probe Grant {::actor "a" ::action :write} permission nil))))
       (is (= [[true] {}] (ran #(rec/probe-all Grant [{}] permission nil))))
       (is (true? (rec/probe Request {} permission)))))
-  (testing "a draft: proves? asks what it remembers, check answers true, seal-all seals it"
+  (testing "a draft: check answers true, seal-all seals it, and proves? is false as for a value"
     (let [d (into (rec/draft Request) {::who "w" ::what :write})]
       (is (true? (rec/selects-nothing? permission d)))
       (is (true? (rec/check d rec/shape)))
-      (is (true? (rec/proves? d permission)))
+      (is (false? (rec/proves? d permission)))
       (is (= [true {}] (ran #(rec/check d permission))))
       (is (= :recognitum/draft-selection (:error (ex-data (err #(rec/seal d permission))))))
       (is (= {[0] :recognitum/check-failed}
@@ -201,6 +205,72 @@
       (is (identical? s (rec/seal s permission)))
       (is (true? (rec/proves? s permission)))
       (is (= [s] (rec/seal-all [s] permission))))))
+
+(rec/defproven Tee [a b ^:optional c]
+  rec/checks
+  (a [] (ran! ::a) (int? a))
+  (b [] (ran! ::b) (int? b))
+  (c [] (ran! ::c) (int? c))
+  ^{:concerns #{audit}}
+  (a-small [a] (ran! ::a-small) (< a 5)))
+
+(rec/defproven Note [u note]
+  rec/checks
+  (u [] (ran! ::u) (int? u)))
+
+(rec/defproven Empty [^:optional e])
+
+(def ^:private selects-nothing-in-tee
+  "Each way of selecting nothing in Tee: no check, and no required field's presence."
+  [(rec/union) (rec/except ::a-small ::a-small) (rec/except rec/every rec/every) (rec/reading ::z)
+   permission (rec/union (rec/union) (rec/except rec/shape rec/shape))])
+
+(defn- draft-of
+  "A draft of `t` holding `m`, checked with `sel` where one is given."
+  [t m sel]
+  (let [d (into (rec/draft t) m)]
+    (when sel (rec/check d sel))
+    d))
+
+(deftest a-draft-proves-nothing-by-a-selection-that-selects-nothing-test
+  (testing "whatever the draft holds and remembers, beside what rec/every answers"
+    (doseq [[t m sel every?] [[Tee {::a 0 ::b 1} nil false]
+                              [Tee {::a 0 ::b 1} rec/shape false]
+                              [Tee {::a 0 ::b 1} rec/every true]
+                              [Tee {::a 7 ::b 1} rec/every false]
+                              [Tee {::a 1 ::b 1} ::a false]
+                              [Tee {::a 0} rec/every false]
+                              [Tee {::a 0 ::b 1 ::z 1} rec/every false]
+                              [Note {::u 1 ::note "n"} rec/every true]
+                              [Note {::u :x ::note "n"} rec/every false]]
+            nothing (if (= t Tee) selects-nothing-in-tee [(rec/union) permission audit (rec/except ::u ::u)])]
+      (let [d (draft-of t m sel)]
+        (is (true? (rec/selects-nothing? nothing d)))
+        (is (false? (rec/proves? d nothing)) (pr-str t m sel nothing))
+        (is (= every? (rec/proves? d rec/every)) (pr-str t m sel)))))
+  (testing "a selection that asks a presence and runs no check is not empty, and proves as before"
+    (let [d (draft-of Note {::u 1 ::note "n"} rec/every)]
+      (is (false? (rec/selects-nothing? (rec/reading ::note) d)))
+      (is (true? (rec/proves? d (rec/reading ::note))))))
+  (testing "a draft of a type with no check and no required field proves rec/every and nothing else"
+    (let [d (rec/draft Empty)]
+      (is (true? (rec/selects-nothing? rec/every d)))
+      (is (true? (rec/proves? d rec/every)))
+      (is (false? (rec/proves? d (rec/union))))
+      (is (false? (rec/proves? d permission)))))
+  (testing "a concern that a check carries is not empty: proves? and proven-concerns as before"
+    (let [d (draft-of Tee {::a 0 ::b 1} rec/every)]
+      (is (true? (rec/proves? d audit)))
+      (is (= #{::audit} (rec/proven-concerns d)))))
+  (testing "only proves? changes: check runs nothing and answers true, seal refuses"
+    (doseq [nothing selects-nothing-in-tee]
+      (let [d (draft-of Tee {::a 0 ::b 1} rec/every)
+            before (rec/proven-checks d)]
+        (is (= [true {}] (ran #(rec/check d nothing))))
+        (is (= [true {}] (ran #(rec/recheck d nothing))))
+        (is (= [[true] {}] (ran #(rec/check-all [d] nothing))))
+        (is (= before (rec/proven-checks d)))
+        (is (= [:recognitum/draft-selection {}] (update (ran #(rec/seal d nothing)) 0 :error)))))))
 
 (deftest selects-nothing?-answers-for-values-drafts-and-classes-test
   (let [g (map->Grant {})
@@ -234,7 +304,7 @@
     (eval (list 'rec/defproven-in 'Flip '[a]
                 'rec/checks
                 (if carries?
-                  '(ok [] :recognitum.empty-selection-test/permission (int? a))
+                  '^:recognitum.empty-selection-test/permission (ok [] (int? a))
                   '(ok [] (int? a)))))
     @(ns-resolve *ns* 'map->Flip)))
 
@@ -273,25 +343,71 @@
           (try (rec/seal-all vs sel) (catch clojure.lang.ExceptionInfo _))
           (is (= 0 @calls) (pr-str sel)))))))
 
+(defn stock
+  "A source that no check of Grant reads."
+  [ks]
+  (zipmap ks (repeat 1)))
+
 (deftest the-refusal-names-the-type-and-the-selection-as-a-caller-writes-it-test
   (let [g (map->Grant {})
         msg #(ex-message (err (fn [] (rec/seal g %))))
         t "recognitum.empty-selection-test/Grant has no check that "
-        tail (str ", so a seal by it would prove nothing. If a check of Grant should carry it, give that check its"
-                  " flag after its waits. If Grant has nothing to prove for it, give Grant a check that carries it"
-                  " and passes")
-        selects " selects, and no required field whose presence it asks"]
+        selects " selects, and no required field whose presence it asks, so a seal by it would prove nothing."]
     (testing "a concern, as its value or its keyword: the remedy shows a passing check that carries it"
       (doseq [sel [permission ::permission]]
-        (is (= (str t "carries " ::permission tail ", as in (nothing-to-prove [] " ::permission
-                    " \"Why Grant has nothing to prove.\" true)")
+        (is (= (str t "carries " ::permission ", so a seal by it would prove nothing. If a check of Grant should"
+                    " carry it, write it in that check's metadata, as in ^{:concerns #{" ::permission
+                    "}} (check [waits] body). If Grant has nothing to prove for it, give Grant a check that"
+                    " carries it and passes, as in ^{:concerns #{" ::permission
+                    "}} (nothing-to-prove [] \"Why Grant has nothing to prove.\" true)")
                (msg sel)))))
-    (testing "any other selection, shown as it is written"
-      (doseq [[sel shown] [[(rec/union) "(rec/union)"]
-                           [(rec/union permission audit) (str "(rec/union " ::permission " " ::audit ")")]
-                           [(rec/except rec/every rec/every) "(rec/except rec/every rec/every)"]
-                           [(rec/except rec/shape rec/pure rec/every) "(rec/except rec/shape rec/pure rec/every)"]
-                           [(rec/reading ::text) (str "(rec/reading " ::text ")")]
-                           [spare "recognitum.empty-selection-test/spare"]
-                           [spare-int (str ::spare-int)]]]
-        (is (= (str t shown selects tail) (msg sel)) shown)))))
+    (testing "any other selection, shown as it is written, with the check that it would select"
+      (doseq [[sel shown would] [[(rec/union) "(rec/union)" "a check that it selects"]
+                                 [(rec/union permission audit) (str "(rec/union " ::permission " " ::audit ")")
+                                  "a check that it selects"]
+                                 [(rec/except rec/every rec/every) "(rec/except rec/every rec/every)"
+                                  "a check that it selects"]
+                                 [(rec/except rec/shape rec/pure rec/every) "(rec/except rec/shape rec/pure rec/every)"
+                                  "a check that it selects"]
+                                 [(rec/reading ::text) (str "(rec/reading " ::text ")")
+                                  (str "a check that reads the field " ::text)]
+                                 [(rec/fetching stock) "(rec/fetching recognitum.empty-selection-test/stock)"
+                                  "a check whose body reads recognitum.empty-selection-test/stock"]
+                                 [(rec/fetching #'stock) "(rec/fetching #'recognitum.empty-selection-test/stock)"
+                                  "a check whose body reads #'recognitum.empty-selection-test/stock"]
+                                 [(rec/union (rec/fetching stock) audit)
+                                  (str "(rec/union (rec/fetching recognitum.empty-selection-test/stock) " ::audit ")")
+                                  "a check that it selects"]
+                                 [spare "recognitum.empty-selection-test/spare" "a check that it selects"]
+                                 [spare-int (str ::spare-int) "a check that it selects"]]]
+        (is (= (str t shown selects " If Grant should prove it, give Grant " would) (msg sel)) shown)))))
+
+(deftype FnSource []
+  clojure.lang.Fn
+  clojure.lang.IFn
+  (invoke [_ ks] (zipmap ks (repeat 1))))
+
+(deftest a-source-that-no-var-holds-is-shown-as-it-prints-test
+  (let [g (map->Grant {})
+        shown (fn [src]
+                (str "recognitum.empty-selection-test/Grant has no check that (rec/fetching " (pr-str src) ")"
+                     " selects, and no required field whose presence it asks, so a seal by it would prove"
+                     " nothing. If Grant should prove it, give Grant a check whose body reads " (pr-str src)))
+        refusal (fn [src] (ex-message (err (fn [] (rec/seal g (rec/fetching src))))))]
+    (testing "the function of a top-level defn whose var now holds another function"
+      (let [before stock]
+        (with-redefs [stock (fn [ks] (zipmap ks (repeat 2)))]
+          (is (= (shown before) (refusal before))))))
+    (testing "the function of a top-level defn whose namespace is gone"
+      (let [nsym 'recognitum.empty-selection-test.gone
+            src (binding [*ns* (create-ns nsym)]
+                  (eval '(clojure.core/defn src [ks] (clojure.core/zipmap ks (clojure.core/repeat 1))))
+                  @(ns-resolve nsym 'src))]
+        (remove-ns nsym)
+        (is (= (shown src) (refusal src)))
+        (is (= {[0] {:error :recognitum/selects-nothing :type 'recognitum.empty-selection-test/Grant
+                     :selection (rec/fetching src)}}
+               (:failures (ex-data (err (fn [] (rec/seal-all [g] (rec/fetching src))))))))))
+    (testing "a function whose class is not of a defn"
+      (let [src (->FnSource)]
+        (is (= (shown src) (refusal src)))))))

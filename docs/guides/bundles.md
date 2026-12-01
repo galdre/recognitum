@@ -27,10 +27,12 @@ fields.
   (street-given []
     "the address has a street"
     (and (string? street) (not (str/blank? street))))
-  (country-served [] delivery
+  ^{:concerns #{delivery}}
+  (country-served []
     "the country is one the shop ships to"
     (contains? postcode-forms country))
-  (postcode-fits-country [country-served] delivery
+  ^{:concerns #{delivery}}
+  (postcode-fits-country [country-served]
     "the postcode has its country's form"
     (and (string? postcode) (boolean (re-matches (postcode-forms country) postcode)))))
 
@@ -70,14 +72,15 @@ fields.
   (street   [] "the street is text" (string? street))
   (postcode [] "the postcode is text" (string? postcode))
   (country  [] "the country is text" (string? country))
-  (shop.address/country-served [] :override
+  ^:override
+  (shop.address/country-served []
     "a depot stands in the Netherlands"
     (= "NL" country)))
 ```
 
 The checks of `postal-address` now run on an order's shipping address and on a depot's
 address. `Depot` replaces one of them, `country-served`, as a section below describes. In the
-example, an order whose shipping postcode does not fit its country fails
+example below, an order whose shipping postcode does not fit its country fails
 `postcode-fits-country`, and a depot in Germany fails the depot's own `country-served`. The id
 of a bundle's check is a keyword in the namespace that defined the bundle, whatever type binds
 it:
@@ -95,8 +98,8 @@ it:
 ```
 
 The solution also defines a **concern**, `delivery`, with `rec/defconcern`. A concern is a mark
-that a check carries: two checks of `postal-address` carry `delivery`, which follows their wait
-vectors. [A section below](#concerns-selecting-checks-across-types) shows what a concern is for.
+that a check carries: two checks of `postal-address` carry `delivery`, in the metadata written
+before their clauses. [A section below](#concerns-selecting-checks-across-types) shows what a concern is for.
 
 ## Defining the bundle
 
@@ -106,7 +109,8 @@ place of the fields: in a body the inputs are locals. A wait in a bundle names a
 of the same bundle by its bare name, as `postcode-fits-country` names `country-served`.
 
 The form defines a var for the bundle and a var for each check. The other forms name the
-bundle and its checks through those vars.
+bundle and its checks through those vars. A check's var replaces any var of its name, and the
+form warns when it does: [what a definition names](../reference/names.md#a-name-that-is-taken).
 
 ## Binding the bundle in a type
 
@@ -179,21 +183,20 @@ way, names every check of the bundle.
 ## Replacing one check of a bundle in one type
 
 `Depot` replaces `country-served`. In the type's `rec/checks` section, a clause that is named
-by the bundle check's var, with its namespace, and that carries the flag `:override`, gives
+by the bundle check's var, with its namespace, and that carries `^:override`, gives
 that check a body over the type's fields. The check keeps its id and its concerns, and the
 bundle's other checks still wait on it: above, the depot's failed `country-served` blocked
 `postcode-fits-country`. Where the binding has `:when-extant`, the replacement is skipped with
 the binding's other checks, as passing, while that field is absent.
 
-A replacement may carry a further concern, beside those that it keeps. It then writes both
-flags in one set after its wait vector, as in `#{:override customs}` for a concern `customs`. A
-concern written after `:override`, outside a set, is refused.
+A replacement may carry a further concern, beside those that it keeps, in the same metadata:
+`^:override ^::customs` for a concern `customs`.
 
 ## Concerns: selecting checks across types
 
 A **concern** is a mark that `rec/defconcern` defines. A check carries a concern where the
-concern's name, or its id, follows the clause's wait vector, as `delivery` does in two clauses
-of `postal-address`. The id of `delivery` is the keyword `:shop.address/delivery`. A concern is
+concern's name, or its id, is in the clause's metadata, as `delivery` is in two clauses of
+`postal-address`. The id of `delivery` is the keyword `:shop.address/delivery`. A concern is
 a **selection**: it selects the checks that carry it, in whatever type.
 The bundle's var is a selection too, of the bundle's checks.
 
@@ -209,8 +212,12 @@ The bundle's var is a selection too, of the bundle's checks.
 ;; => #{}
 ```
 
-So code can run the delivery checks of a value without knowing its type:
-`(rec/check x delivery)`. [reference/selections.md](../reference/selections.md) states what
+So code can ask for the delivery checks of a value without knowing its type.
+`(rec/checks-of delivery x)` lists them, and `(rec/recheck x delivery)` runs them again and
+answers `true` or a report. `(rec/check x delivery)` runs only those that a draft, or a value
+of a `rec/defproven-in` type, has not passed: for a sealed value it runs nothing and answers
+`true`. Both calls answer `true` where the type of `x` has no delivery check.
+[reference/selections.md](../reference/selections.md) states what
 each selection selects, and [checked-in-parts.md](checked-in-parts.md) uses concerns to say
 which checks each user of a value needs.
 

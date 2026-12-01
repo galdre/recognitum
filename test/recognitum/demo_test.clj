@@ -29,7 +29,18 @@
   (let [out (with-out-str (demo.heist-run/-main))]
     (is (str/includes? out "(rec/proves? h/italian-job rec/every)\n  => true"))
     (is (str/includes? out "(rec/probe Heist crew-of-three)\n  => true"))
-    (is (re-find #":missing #\{:demo.heist/(cuts|take) :demo.heist/(cuts|take)\}" out))))
+    (is (re-find #":missing #\{:demo.heist/(cuts|take) :demo.heist/(cuts|take)\}" out))
+    (testing "the probe of two maps answers true for the first and a report for the second"
+      (is (re-find #"\(rec/probe-all Heist \[[^\n]*\]\)\n  => \[true \{:failed #:demo.heist\{:crew-vetted \{:data false, :blocked #\{\}, :doc \"the house has vetted everyone on the crew\"\}\}, :blocked #\{\}\}\]\n" out)))
+    (testing "an override that vets everyone makes the second map pass"
+      (is (re-find #"\(rec/probe Heist [^\n]*#:house\{vetted [^\n]*\)\n  => true\n" out)))
+    (testing "the form's mistakes, as messages"
+      (is (str/includes? out (str "(h/form-errors form)\n  => [\"take is required\" \"gettaway is not a field of a heist\""
+                                  " \"check failed: the house has vetted everyone on the crew\"]\n")))
+      (is (str/includes? out (str "(h/form-errors (-> form (dissoc :demo.heist/gettaway) (assoc :demo.heist/take 10)))\n"
+                                  "  => [\"check failed: the house has vetted everyone on the crew\""
+                                  " \"check failed: the cuts add up to the take\"]\n")))
+      (is (str/includes? out "(h/form-errors crew-of-three)\n  => nil\n")))))
 
 (deftest the-potion-demo-runs-to-the-end
   (let [out (with-out-str (demo.potion-run/-main))

@@ -188,7 +188,9 @@ The three drafts were checked by one call, so their reads of the service went ou
 The data of the throw holds two things to mend with:
 
 - `:failures` maps the path of each draft that failed to the data that `rec/seal` would have
-  thrown for that draft. A path is what `get-in` takes.
+  thrown for that draft. A path is what `get-in` takes, except through a list, which `get-in`
+  does not enter, and except for a draft that is a map's key, whose path ends in
+  `:recognitum.core/key`.
 - `:drafts` is the data that was given, with every draft in place, each remembering the checks
   that passed on it. In `:drafts`, as in the data that a call returns, a sequence that is not a
   list has become a vector, so `assoc-in` follows a path into it. A list is still a list, which
@@ -232,7 +234,8 @@ written with it works on its own, and also as one step among several that are se
 ```
 
 `(rec/drafting-all data f)` opens each sealed value that it reaches in `data` as a draft,
-calls `f` on the result, and seals what `f` returns as `rec/seal-all` does. Inside `f`, the two
+calls `f` once on `data` with those drafts in place, and seals what `f` returns as
+`rec/seal-all` does. Inside `f`, the two
 steps above receive drafts, so they seal nothing, and the one seal at the end checks every
 draft together:
 

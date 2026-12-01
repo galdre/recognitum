@@ -72,6 +72,16 @@
     (is (= :recognitum.checks/unknown-check (err {:a {:after #{:nope} :body true}})))
     (is (nil? (err {:a {:after #{} :body (constantly true)} :b {:after #{:a} :body (check true)}})))))
 
+(deftest a-cycle-is-refused-at-once-naming-the-checks-it-holds-up
+  (let [checks {:a {:after #{} :body true}
+                :b {:after #{:a :c} :body true}
+                :c {:after #{:b} :body true}
+                :d {:after #{:c} :body true}}
+        answer (deref (future (try (e/define checks) :defined
+                                   (catch clojure.lang.ExceptionInfo x (ex-data x))))
+                      10000 :no-answer)]
+    (is (= {:error :recognitum.checks/cycle :checks #{:b :c :d}} answer))))
+
 ;;; ------------------------------------------------------------- runs
 
 (deftest a-run-batches-each-wave-across-checks-and-values

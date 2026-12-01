@@ -3,7 +3,8 @@
   hands the checks sections to `recognitum.define.checks` and the sections of methods to
   `recognitum.define.methods`, and refuses the mistakes it can see. It emits one form that calls
   `recognitum.record/define-type` and defines the type's constructors, `map->T` and `->T`.
-  `defchecks`, `defcopy` and `defconcern` expand through `recognitum.define.bundles`. The grammar
+  [[refuse-concern-name!]] refuses a concern whose name a current type uses. `defchecks`,
+  `defcopy` and `defconcern` expand through `recognitum.define.bundles`. The grammar
   that every defining form shares is in `recognitum.define.clauses`.
 
   Nothing here is part of the public API."
@@ -13,7 +14,8 @@
    [recognitum.body :as body :refer [fail!]]
    [recognitum.record :as record]
    [recognitum.define.checks :refer [type-checks]]
-   [recognitum.define.clauses :refer [checks-marker? id-of kind-of refuse-duplicates! refuse-meta! resolve-var]]
+   [recognitum.define.clauses :refer [checks-marker? concern-id? id-of kind-of place-meta! refuse-duplicates!
+                                      resolve-var]]
    [recognitum.define.methods :refer [check-method-sections! check-methods! class-named head-refusal interface-named
                                       method-fn parse-interface parse-protocol protocol-var refuse-definition!]]
    [recognitum.record.types :as types]
@@ -29,7 +31,7 @@
     that heads it.
 
   Refuses a checks section after a section of methods, a head that names a class other than an
-  interface or `Object`, and metadata on a head other than a bundle binding's."
+  interface or `Object`, and a check's concerns or `:override` written on `rec/checks`."
   [ctx checks-marker forms]
   (loop [items forms, cur nil, out []]
     (if-let [[x & more] (seq items)]
@@ -39,8 +41,8 @@
           (fail! ctx (str "expected a bundle, rec/checks, a protocol or an interface before " (pr-str x))))
         (let [done (cond-> out cur (conj cur))
               head (some #(when (:methods %) %) done)]
-          (when (and (symbol? x) (or (checks-marker? checks-marker x) (protocol-var x) (interface-named x)))
-            (refuse-meta! ctx x x "name"))
+          (when (checks-marker? checks-marker x)
+            (place-meta! ctx (str x) x))
           (cond
             (not (symbol? x))
             (fail! ctx (str "expected a bundle, rec/checks, a protocol, an interface or a clause, got " (pr-str x)))
@@ -107,6 +109,17 @@
   (when-not (and (vector? fields) (every? simple-symbol? fields) (seq fields))
     (fail! ctx "fields are a vector of plain symbols"))
   (refuse-duplicates! ctx "fields" fields))
+
+(defn- refuse-name-clash!
+  "Refuses type `tname` where one of its `fields` or of its checks `all` has the id of a concern:
+  a concern, a check and a field of one namespace do not share a name."
+  [ctx tname fields key-of all]
+  (when-let [[what id] (first (filter (comp concern-id? second)
+                                      (concat (for [f fields] ["field" (key-of f)])
+                                              (for [c all] ["check" (:id c)]))))]
+    (fail! ctx (str "the " what " " (name id) " of " tname " has the id of a concern, " id ": a concern,"
+                    " a check and a field of one namespace do not share a name. Rename the " what
+                    " or the concern"))))
 
 (defn- define-type-form
   "The form that defines the type: a call of `recognitum.record/define-type` on a spec and
@@ -179,6 +192,7 @@
                                     (if (:protocol s) (:on-interface @(:protocol s)) (:class s)))))
         _ (some->> (record/refusal strategy interfaces (map :sig methods)) (refuse-definition! ctx tname methods))
         [bindings input-sym all] (type-checks ctx fctx sections checks-marker fsyms optional key-of tname compile-body)
+        _ (refuse-name-clash! ctx tname fields key-of all)
         t (gensym "type")
         factories (emit-factories tname fields
                                   (if unsealed
@@ -234,3 +248,19 @@
         type (try (define) (catch Throwable e (refuse e nil)))]
     (.importClass n tname (values/value-class type))
     type))
+
+(defn refuse-concern-name!
+  "Refuses the concern `tname` of `(rec/defconcern tname doc)` where its id in this namespace is
+  that of a field or a check of a current type: a concern, a check and a field of one namespace
+  do not share a name."
+  [tname]
+  (when (simple-symbol? tname)
+    (let [id (id-of tname)]
+      (when-let [[t what] (first (for [[tn ty] (sort-by (comp str key) (types/current-types))
+                                       :let [what (cond (some #(= id (:key %)) (:fields ty)) "field"
+                                                        (contains? (:ids ty) id) "check")]
+                                       :when what]
+                                   [tn what]))]
+        (fail! {:where (str *ns* "/" tname)}
+               (str tname " is the name of a " what " of " t ", " id ": a concern, a check and a field of one"
+                    " namespace do not share a name. Rename the concern or the " what))))))

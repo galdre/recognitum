@@ -81,8 +81,8 @@
   - `:failed`, from each failed check's id to `{:data :doc :blocked}`, and `:blocked`, the set
     of the ids of the checks that did not run because a check they wait on, directly or
     through others, failed;
-  - `:pulled-back`, where an `except` in `sel` removed a check that then ran because a check
-    that ran waits on it;
+  - `:pulled-back`, where an `except` in `sel` removed a check that failed or was blocked, and
+    that was part of the run because a check of the run waits on it;
   - `:missing`, the required fields whose presence `sel` asks ([[asked]]) and that `x`, a
     draft or a value of an unsealed type, lacks. Where any is, the answer is a report even
     where every check passed.
@@ -207,7 +207,8 @@
         ;; a seal's failure is what seal throws, which explains no check an except removed
         (aset out i (answer type r (when-not (= :seal (nth pt 4)) (nth pt 3)) (nth pt 0) to-run (absent i)))))
     ;; a value that ran nothing answers true, unless the run reports the required fields it
-    ;; lacks; the fields asked are looked up once for each run of values of one type
+    ;; lacks; the fields asked are looked up once for each stretch of consecutive values of one
+    ;; type
     (loop [i 0, acc (transient []), last-type nil, ask nil]
       (if (== i n)
         (persistent! acc)

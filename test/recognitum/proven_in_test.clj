@@ -38,6 +38,15 @@
   rec/checks
   (held [] (ran! ::held) (some? held)))
 
+(deftest the-constructors-say-whether-they-run-the-checks
+  (is (= ["A Box holding the entries of map `m`, keyed by field keys. Runs every check, or throws."
+          "A Box with every field present, in order; nil is present. Runs every check, or throws."]
+         [(:doc (meta #'map->Box)) (:doc (meta #'->Box))]))
+  (is (= [(str "A Shelf holding the entries of map `m`, keyed by field keys. Checks nothing: the value has"
+               " passed nothing.")
+          "A Shelf with every field present, in order; nil is present. Checks nothing: the value has passed nothing."]
+         [(:doc (meta #'map->Shelf)) (:doc (meta #'->Shelf))])))
+
 (def ^:private selections [rec/every rec/shape rec/pure ::a ::b ::c ::b-not-below-a (rec/reading ::b)])
 
 (defn- proves-nothing? [x]
@@ -209,6 +218,22 @@
       (binding [*ns* (the-ns 'recognitum.proven-in-test)]
         (eval '(recognitum.core/defproven Moved [a] recognitum.core/checks (a [] (int? a)))))
       (is (= :recognitum/no-drafts (:error (err #(rec/draft v))))))))
+
+(deftest a-sealed-value-of-a-type-defined-again-unsealed-is-told-a-way-back-that-works
+  (let [here (the-ns 'recognitum.proven-in-test)
+        _ (binding [*ns* here] (eval '(recognitum.core/defproven Shifted [a] recognitum.core/checks (a [] (int? a)))))
+        v (@(ns-resolve here 'map->Shifted) {::a 1})
+        _ (binding [*ns* here] (eval '(recognitum.core/defproven-in Shifted [a] recognitum.core/checks (a [] (int? a)))))
+        message (str "recognitum.proven-in-test/Shifted was redefined: this value is of an earlier definition, so"
+                     " it is not sealed and refuses writes and its type's methods. To prove it under the current"
+                     " definition: (rec/seal (recognitum.proven-in-test/map->Shifted (into {} v)))")
+        message-of (fn [f] (try (f) nil (catch clojure.lang.ExceptionInfo e (ex-message e))))]
+    (is (= message (message-of #(assoc v ::a 2))))
+    (is (= message (message-of #(rec/seal v))))
+    (testing "the advised call proves it"
+      (let [again (rec/seal (@(ns-resolve here 'map->Shifted) (into {} v)))]
+        (is (rec/proves? again rec/every))
+        (is (= 1 (::a again)))))))
 
 (deftest seal-all-lists-a-displaced-value-among-its-failures
   (let [form '(recognitum.core/defproven-in Stale [a] recognitum.core/checks (a [] (some? a)))

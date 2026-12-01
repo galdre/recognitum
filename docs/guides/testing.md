@@ -46,12 +46,14 @@ a database; the stand-in below throws, as a database that a test cannot reach wo
   (fn [ks] (zipmap ks (map #(not (contains? taken %)) ks))))
 
 (defn failed-checks
-  "The ids of the checks that fail when `f` is called, or nil where `f` returns."
+  "The ids of the checks that fail when `f` is called, or nil where `f` returns. Anything else
+  that `f` throws is thrown."
   [f]
   (try (f) nil
        (catch clojure.lang.ExceptionInfo e
-         (when (= :recognitum/check-failed (:error (ex-data e)))
-           (set (keys (:failed (ex-data e))))))))
+         (if (= :recognitum/check-failed (:error (ex-data e)))
+           (set (keys (:failed (ex-data e))))
+           (throw e)))))
 
 (def week {::guest "Ada" ::room 12 ::nights #{3 4 5}})
 
@@ -98,7 +100,8 @@ docstring is reworded. [reference/failures.md](../reference/failures.md) states 
 every throw.
 
 Test the valid case of each check too. A check passes only where its body returns exactly
-`true`, so a body that ends in `(seq nights)` or in `(some ...)` fails on valid data. The test
+`true`, so a body that ends in `(seq nights)`, or in `(some #{room} rooms)`, which returns the
+room, fails on valid data. The test
 of a valid value finds that mistake, and no test of invalid values does.
 
 ## Answering in a source's place

@@ -5,12 +5,11 @@
   (:require
    [clojure.string :as str]
    [recognitum.record.draft :refer [draft?]]
-   [recognitum.record.reports :refer [all-declared? check-failed displaced-refusal displaced-unsealed
-                                      member-of]]
+   [recognitum.record.reports :refer [all-declared? check-failed displaced-unsealed member-of]]
    [recognitum.record.runs :refer [run-batch]]
    [recognitum.record.selection :refer [nothing? selects-nothing-refusal]]
    [recognitum.record.types :refer [current? refuse-type! type-of]]
-   [recognitum.record.values :refer [draft orphan? seal unsealed? with-meta-of]]
+   [recognitum.record.values :refer [displaced-value draft orphan? seal unsealed? with-meta-of]]
    [recognitum.select :as select])
   (:import
    [recognitum.record.draft Draft]))
@@ -173,7 +172,7 @@
             (recur (inc i) j (conj! out (cond (= :nothing (refused i)) [nil (ex-data (selects-nothing-refusal (type-of d) sel))]
                                               (draft? d) (seal-or-refusal d sel)
                                               (unsealed-value? d) [nil (ex-data (displaced-unsealed (:name (type-of d)) d))]
-                                              :else [nil (ex-data (displaced-refusal (:name (type-of d)) d))])))
+                                              :else [nil (ex-data (displaced-value (:name (type-of d)) d))])))
             (let [a (answers j)]
               (recur (inc i) (inc j)
                      (conj! out (if (true? a) (seal-or-refusal d sel) [nil (ex-data (check-failed (type-of d) a))]))))))))))

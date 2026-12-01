@@ -37,12 +37,12 @@
    [recognitum.record.draft :refer [changed-keys draft? marks-of odd-after rewritten]]
    [recognitum.record.memory :refer [hot-of mask-of passes passes-mask set-of]]
    [recognitum.record.reports :refer [all-declared? check-failed displaced-constructor displaced-draft
-                                      displaced-refusal displaced-unsealed engine-passed member-of missing no-drafts
+                                      displaced-unsealed engine-passed member-of missing no-drafts
                                       refuse-undeclared! report]]
    [recognitum.record.probe :refer [run-all-plain]]
    [recognitum.record.runs :refer [minus run run-jobs]]
    [recognitum.record.types :refer [gate type-of!]]
-   [recognitum.record.values :refer [with-meta-of]]
+   [recognitum.record.values :refer [displaced-value with-meta-of]]
    [recognitum.record.views :refer [change-guard-maker guard-maker view-type]]
    [recognitum.select :as select])
   (:import
@@ -247,7 +247,7 @@
       (throw (ex-info (str "a write starts from a value of " (:name type))
                       {:error :recognitum/not-a-value :type (:name type)})))
     (when-not (.deref ^clojure.lang.Volatile current)
-      (throw (displaced-refusal (:name type) old)))))
+      (throw (displaced-value (:name type) old)))))
 
 (defn- make-own-memo
   "The `(own-memo d)` of `type`: the memory of `d`, a draft of `type`. Throws
@@ -521,7 +521,7 @@
   [spec unsealed? current]
   (let [refuse (fn [v] (throw (if unsealed?
                                 (displaced-unsealed (:name spec) v)
-                                (displaced-refusal (:name spec) v))))]
+                                (displaced-value (:name spec) v))))]
     (into {} (for [[[n ps :as sig] make] (:methods spec)]
                [sig (if (and (= "toString" n) (empty? ps))
                       (make (volatile! true) refuse)
@@ -597,7 +597,7 @@
         refuse (fn [old result]
                  (throw (if result
                           (check-failed type (report type result))
-                          (displaced-refusal (:name type) old))))]
+                          (displaced-value (:name type) old))))]
     (into {} (for [[k r] run-of] [k (make current r k clean? refuse)]))))
 
 (defn- make-key-guards

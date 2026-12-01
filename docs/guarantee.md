@@ -25,8 +25,9 @@ field that the check reads.
 
 **For a type that `rec/defproven-in` defined:** nothing checks a value of such a type until a
 call asks, and such a value is never sealed. Where `(rec/proves? x sel)` is true, `x` holds
-every field that is not marked `^:optional`, and these checks passed on exactly the entries
-that `x` holds, each when it last ran:
+every field that is not marked `^:optional`, and each of these checks passed, when it last
+ran, on the entries that `x` holds or on those of a value that `x` was written from. In the
+second case, no write since then has changed a field that the check reads:
 
 - the checks that `sel` selects, where `sel` is a **selection**, a value that selects some of
   the type's checks;
@@ -95,7 +96,8 @@ A write runs the checks that read a key it changes, and no others. The other che
 entries that the write left as they were. This rests on one fact about check bodies: in a body
 the fields are locals, so the library knows from the definition which fields each check reads.
 A check whose answer depends on something that is not a field of the value is covered by the
-limits below.
+limits below. That includes an atom, the clock or a file that a body reads directly: as for a
+source, the value stays sealed when the thing changes.
 
 ### What a draft remembers
 
@@ -151,7 +153,9 @@ and [reference/sources.md](reference/sources.md) shows a value made under `with-
 A check judged the entries with the functions that its body called when the check ran. Where
 such a function is defined again and now answers differently, the values made before stay
 sealed, and the type's definition is not displaced. `rec/recheck` runs the checks with the
-function as it is now.
+function as it is now. A bundle's check is not such a function: a bundle evaluated again
+changes nothing in a type that binds it until the type's own form is evaluated again, and
+until then the type, `rec/recheck` included, runs the bundle's checks as they were.
 
 ### A mutable object in a field
 
@@ -173,17 +177,28 @@ another key does not run the checks that read the changed object either.
 
 A type whose proof must hold keeps immutable data in its fields.
 
+### A value in a field
+
+The proof of a value says nothing of a value that one of its fields holds. A sealed value may
+hold a draft, a plain map, or a value of a `rec/defproven-in` type that has passed nothing,
+unless one of its checks asks. A type that needs a field to hold a sealed `T` has a check that
+asks `(and (instance? T field) (rec/sealed? field))`.
+
 ### `true` from `rec/check`
 
-`(rec/check x sel)` answers `true` where no selected check fails. That is not proof, for two
+`(rec/check x sel)` answers `true` where no selected check fails. That is not proof, for three
 reasons:
 
 - It answers `true` where `sel` selects nothing in the type of `x`, since nothing ran.
+- It runs the checks that `sel` selects and those they wait on, and nothing more. It does not
+  ask for a required field that none of those checks reads, and it does not run the shape
+  check of a field that none of them reads. `rec/proves?` by the same selection asks both.
 - It does not read a key that a draft holds and the draft's type does not declare. So it can
   answer `true` for a draft that `rec/seal` refuses.
 
-The two questions that answer for proof are `rec/sealed?` and `rec/proves?`. `rec/proves?` is
-false for a draft while the draft holds such a key.
+The two questions that answer for proof are `rec/sealed?` and `rec/proves?`. For a draft,
+`rec/proves?` is false while the draft holds such a key, and false by a selection other than
+`rec/every` that selects nothing in the draft's type.
 
 ### A value of a `rec/defproven-in` type that is an instance of its class
 
@@ -193,13 +208,14 @@ protocols, whatever it has passed. For such a type `instance?` proves nothing, a
 `(rec/proves? x sel)`, and it answers for one selection at a time: a value proven by one
 selection may fail another.
 
-`(rec/seal v sel)` and `(rec/proves? v sel)` refuse a selection that selects nothing in the
-type of `v`: the seal throws and `rec/proves?` is false. A **concern** is a mark that a check
-carries as a flag, and a concern is a selection of the checks that carry it. The refusal
-catches one mistake, and only in part: a check that was meant to carry a concern, and lost its
-flag. The mistake is caught only where no other check of the type carries that concern. Where
-another check does, the concern selects that other check, and the seal runs it and not the
-check that lost its flag.
+`(rec/seal v sel)` and `(rec/proves? v sel)` refuse a selection other than `rec/every` that
+selects nothing in the type of `v`: the seal throws and `rec/proves?` is false. A **concern** is
+a mark that a check carries in its metadata, and a concern is a selection of the checks that
+carry it. The refusal catches one mistake, and only in part: a check that was meant to carry a
+concern, and lost it. The mistake is caught only where no other check of the type carries that
+concern. Where another check does, the concern selects that other check, and the seal runs it
+and not the check that lost the concern. A union of the concern with a selection that selects a
+check is not refused either: the seal runs what it runs for that other selection alone.
 
 ## Redefinition
 
@@ -241,9 +257,10 @@ other open way, a `with-redefs` or a binding, runs the checks, and changes what 
 ## Checks that throw, and two threads
 
 - **A check body that throws.** A read of an absent field, and a failed read from a source,
-  fail the check. Any other exception from a body, and an `Error` from a source, propagate out
-  of the call that ran the check. That call returns no value, so no value is sealed by a run
-  that threw.
+  throw inside the body. A body that does not catch the throw fails its check; a body that
+  catches it passes or fails by what it returns. Any other exception from a body, and an `Error`
+  from a source, propagate out of the call that ran the check. That call returns no value, so no
+  value is sealed by a run that threw.
 - **Two threads that check one draft at once.** Tests cover the case where a `rec/check` or a
   `rec/check-all` finds a pass, a `rec/recheck` on another thread then finds the same check
   failing, and the first run finishes last: the draft does not remember the pass. They also
@@ -279,7 +296,7 @@ The sections above leave the caller four more duties:
 - **Take neither equality nor `true` from `rec/check` for proof.** A plain map equals the
   sealed value that has its entries, as
   [the example above](#what-establishes-the-claim-for-a-sealed-value) shows, and
-  [`rec/check` answers `true` in two cases that prove nothing](#true-from-reccheck).
+  [`rec/check` answers `true` in three cases that prove nothing](#true-from-reccheck).
 - **Keep immutable data in the fields** of a type whose proof must hold:
   [a change inside a mutable object runs no check](#a-mutable-object-in-a-field).
 - **Make no sealed value, and check no draft, under `with-redefs` on a source or under a binding

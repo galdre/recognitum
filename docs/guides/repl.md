@@ -72,11 +72,11 @@ of the current definition that holds the value's entries:
 ;; => true
 ```
 
-A collection of values is brought up with one call. `(rec/drafting-all data f)` opens each
-value that it reaches in the plain data `data` as a draft, calls `f` on the result, and seals
-every draft. With `identity` as `f`, it changes nothing and seals. The checks that run are
-those of the current definition, so a value that breaks the new rule fails, and the data of the
-throw names it by its path:
+A collection of values is brought up with one call. `(rec/drafting-all data f)` opens each value
+that it reaches in the plain data `data` as a draft, calls `f` once on `data` with those drafts
+in place, and seals every draft. With `identity` as `f`, it changes nothing and seals. The
+checks that run are those of the current definition, so a value that breaks the new rule fails,
+and the data of the throw names it by its path:
 
 ```clojure
 (keys (:failures (try (rec/drafting-all @hand identity)
@@ -121,7 +121,13 @@ Its entries go into a draft of the current definition with `into`:
 keeps the earlier class. After the redefinition its test is true of the earlier values, which
 prove nothing, and false of the new ones. A function that must refuse a value without proof
 asks `(rec/sealed? x)` as well as `(instance? Card x)`: `rec/sealed?` answers false for a value
-of an earlier definition wherever it is asked. [sinks.md](sinks.md) shows such functions.
+of an earlier definition wherever it is asked. Until the function's own form is evaluated
+again, it still holds the earlier class and so refuses the new values too: evaluate it again
+after the type's form, or reload its namespace. [sinks.md](sinks.md) shows such functions.
+
+**A bundle that a type binds.** A bundle evaluated again changes nothing in a type that binds
+it until the type's own form is evaluated again. Until then the type, `rec/recheck` included,
+runs the bundle's checks as they were.
 
 **A protocol that was extended to the class** with `extend-protocol` or `extend-type`. The
 extension belongs to the earlier class. Evaluate the `extend-protocol` form again after the

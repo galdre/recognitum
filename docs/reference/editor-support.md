@@ -37,14 +37,34 @@ It reports most of the mistakes that the macros refuse:
 
 It always reports these three:
 
-- a flag written outside the place of a clause's flags, where the flag is a keyword or a
-  concern that the lint knows;
-- a check whose whole body is a concern that the lint knows;
-- `::name` where the `ns` form refers `name` from another namespace.
+- a check's `:concerns`, `:override` or a concern's id as a key written on both a clause and its
+  name (`:recognitum/written-twice`), or on a clause's waits, on `rec/checks`, on a bundle
+  binding's head or on an input clause, where the macros refuse them
+  (`:recognitum/misplaced-flag`); a concern written on each of a clause and its name
+  (`:recognitum/written-twice`); and a map as the value of `:concerns`
+  (`:recognitum/concerns-form`). A concern's id as a key counts where the concern is one the
+  lint knows;
+- a concern and a field or a check of a type of one name, in one file
+  (`:recognitum/name-clash`);
+- `::name` where the `ns` form refers `name` from another namespace
+  (`:recognitum/undeclared-concern`).
+
+It warns, and does not report an error, of a key on a clause or its name that is a qualified
+keyword of a namespace that defines concerns, where the key names none of them, as a misspelled
+`^::organc` does: the macros accept the key and give the check no concern. The lint knows the
+concerns of the file it lints and those of other namespaces in clj-kondo's cache. A project that
+writes keys of its own there turns the warning off, and keeps every other finding, with:
+
+```text
+{:linters {:recognitum/unknown-concern-key {:level :off}}}
+```
 
 ## What the lint does not report
 
-- **It reports nothing in a definition that the macros accept.**
+- **It reports no error in a definition that the macros accept.** It warns of two forms that
+  the macros accept: the key above that names no concern, and `rec/extant?` or
+  `rec/when-extant` of a required field (`:recognitum/extant-on-required`), for which the
+  macros print a warning too.
 - **It may miss a mistake that the macros refuse.** A definition that lints clean can still be
   refused when its namespace loads.
 - **Cycles through check bodies.** The lint reports the cycles of the waits that the forms
@@ -56,8 +76,10 @@ It always reports these three:
 ## Docstrings of copied checks
 
 Under clj-kondo's `:missing-docstring` linter, a check that `rec/defcopy` copied from a
-documented check is not reported. Where the bundle is defined in another file, an editor may
-show the copy without its docstring. At run time, `(doc ...)` shows the docstring.
+documented check is not reported, once clj-kondo has analyzed the namespace that defines the
+bundle. Until then, as on a fresh cache, every copied check is reported. Where the bundle is
+defined in another file, an editor may show the copy without its docstring. At run time,
+`(doc ...)` shows the docstring.
 
 ## Indentation
 
@@ -67,6 +89,10 @@ reads it when it is run with `--analysis '{:type :project-and-shallow-analysis}'
 - `rec/defproven` and `rec/defproven-in` indent as `defrecord` does.
 - `rec/defchecks`, `rec/defcopy` and `rec/defcontext` indent as `defn` does.
 - `rec/defconcern` and `rec/when-extant` indent as `when` does.
+
+cljfmt, up to 0.16.6 at least, misindents a clause whose metadata is written before it, the
+form the library's documents use: it aligns the clause's body under its wait vector. A clause
+whose metadata is written on its name is indented as written.
 
 With cljfmt alone, or with Calva's formatter, add the same rules to the project's
 `.cljfmt.edn`:

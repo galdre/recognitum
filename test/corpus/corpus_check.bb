@@ -23,7 +23,7 @@
 ;; file alone, with a fresh cache that holds only the library. The hook and its config are the
 ;; ones the library exports.
 ;; Usage: bb test/corpus/corpus_check.bb
-(require '[babashka.process :refer [shell]]
+(require '[babashka.process :as process]
          '[babashka.fs :as fs]
          '[clojure.edn :as edn]
          '[clojure.string :as str])
@@ -31,8 +31,29 @@
 (def root (str (fs/parent (fs/absolutize *file*))))
 (def project (str (fs/parent (fs/parent root))))
 (def library [(str project "/src")])
-(def config-dir
+
+(def running "The clj-kondo processes in flight." (atom #{}))
+
+(def temp-root
+  "One folder under java.io.tmpdir that holds every temporary folder of this run; it is deleted
+  when the script ends, however it ends. After an interrupt a clj-kondo may still be writing, so
+  the children are stopped first and the deletion is retried."
   (let [d (fs/create-temp-dir)]
+    (.addShutdownHook (Runtime/getRuntime)
+                      (Thread. ^Runnable
+                       (fn []
+                         (doseq [p @running] (process/destroy-tree p))
+                         (loop [tries 50]
+                           (when (and (fs/exists? d)
+                                      (try (fs/delete-tree d) false
+                                           (catch Exception _ true))
+                                      (pos? tries))
+                             (Thread/sleep 200)
+                             (recur (dec tries)))))))
+    d))
+
+(def config-dir
+  (let [d (fs/create-temp-dir {:dir temp-root})]
     (spit (str d "/config.edn")
           (pr-str {:config-paths [(str project "/resources/clj-kondo.exports/recognitum/recognitum")]
                    :output {:exclude-files ["/src/"]}}))
@@ -48,10 +69,13 @@
   "clj-kondo's output for paths, linted with cache, with its analysis when analysis? is true."
   ([cache paths] (lint cache paths false))
   ([cache paths analysis?]
-   (let [{:keys [out]} (apply shell {:dir root :out :string :continue true}
-                              "clj-kondo" "--cache-dir" (str cache) "--config-dir" config-dir
-                              "--config" (pr-str {:analysis analysis? :output {:format :edn}})
-                              "--lint" paths)]
+   (let [p (apply process/process {:dir root :out :string :err :inherit}
+                  "clj-kondo" "--cache-dir" (str cache) "--config-dir" config-dir
+                  "--config" (pr-str {:analysis analysis? :output {:format :edn}})
+                  "--lint" paths)
+         _ (swap! running conj p)
+         {:keys [out]} (deref p)]
+     (swap! running disj p)
      (edn/read-string out))))
 
 (defn findings [cache paths]
@@ -74,14 +98,14 @@
 
 (def files (sort (map #(str (fs/relativize root %)) (fs/glob root "**.{clj,cljc}"))))
 
-(def warm-cache (fs/create-temp-dir))
+(def warm-cache (fs/create-temp-dir {:dir temp-root}))
 
 (def warm
   (do (findings warm-cache (into library ["usage" "mistakes" "extra"]))
       (findings warm-cache (into library ["usage" "mistakes" "extra"]))))
 
 (defn cold [f]
-  (let [cache (fs/create-temp-dir)]
+  (let [cache (fs/create-temp-dir {:dir temp-root})]
     (findings cache library)
     (get (findings cache (conj library f)) f)))
 
@@ -89,7 +113,7 @@
   "clj-kondo's output, with its analysis, for f linted alone with a fresh cache that holds the
   library and sources."
   [f sources]
-  (let [cache (fs/create-temp-dir)]
+  (let [cache (fs/create-temp-dir {:dir temp-root})]
     (findings cache (into library sources))
     (lint cache (conj library f) true)))
 

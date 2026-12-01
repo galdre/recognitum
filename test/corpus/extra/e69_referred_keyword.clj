@@ -1,26 +1,33 @@
-;; extra: ::name where name is a var the ns form refers from another namespace: a concern, alone or in a set, a bundle, and clojure.core's count. Known from the ns form alone, so cold too; with the cache, the message names the concern's two right spellings. The right spellings, the symbol and the full keyword, are not reported.
-;; expect {:report [{:at [22 13] :level :error :names "is not the id of a concern"
-;;             :kondo "::permission on moves is not the id of a concern: permission here is the concern app.perms/permission, whose id is :app.perms/permission. Write permission or :app.perms/permission"}
-;;                  {:at [23 25] :level :error :names "is not the id of a concern"
-;;             :kondo "::permission on counted is not the id of a concern: permission here is the concern app.perms/permission, whose id is :app.perms/permission. Write permission or :app.perms/permission"}
-;;                  {:at [24 13] :level :error :names "is not the id of a concern"
-;;             :kondo "::cast-into-box on casts is not the id of a concern: cast-into-box here is app.perms/cast-into-box, a var of another namespace, and a keyword flag is a concern's own id. Where app.perms/cast-into-box is a concern, write cast-into-box or :app.perms/cast-into-box"}
-;;                  {:at [25 14] :level :error :names "names no concern"
-;;             :kondo "::count on counts names no concern that rec/defconcern defines"}]
-;;         :cold [{:at [22 13] :level :error :names "is not the id of a concern"
-;;           :kondo "::permission on moves is not the id of a concern: permission here is app.perms/permission, a var of another namespace, and a keyword flag is a concern's own id. Where app.perms/permission is a concern, write permission or :app.perms/permission"}
-;;                {:at [23 25] :level :error :names "is not the id of a concern"
-;;           :kondo "::permission on counted is not the id of a concern: permission here is app.perms/permission, a var of another namespace, and a keyword flag is a concern's own id. Where app.perms/permission is a concern, write permission or :app.perms/permission"}
-;;                {:at [24 13] :level :error :names "is not the id of a concern"
-;;           :kondo "::cast-into-box on casts is not the id of a concern: cast-into-box here is app.perms/cast-into-box, a var of another namespace, and a keyword flag is a concern's own id. Where app.perms/cast-into-box is a concern, write cast-into-box or :app.perms/cast-into-box"}
-;;                {:at [25 14] :level :error :names "names no concern"
-;;           :kondo "::count on counts names no concern that rec/defconcern defines"}]}
+;; extra: ::name where name is a var the ns form refers from another namespace, in the value of :concerns or as a key on a clause or its name: a concern, alone or in a set, a bundle, and clojure.core's count; the key whatever its value. With the cache, the message names the concern's right spellings; cold, the hook knows the key's var for a concern only from the cache, and it neither reports nor warns of the key. The right spellings, the symbol, the full keyword and the keyword through the alias, are not reported.
+;; expect {:report [{:at [26 15] :level :error :names "::permission in the :concerns of moves is not the id of a concern"
+;;                    :kondo "::permission in the :concerns of moves is not the id of a concern: permission here is the concern app.perms/permission, whose id is :app.perms/permission. Write permission or :app.perms/permission"}
+;;                  {:at [27 25] :level :error :names "::permission in the :concerns of counted is not the id of a concern"
+;;                    :kondo "::permission in the :concerns of counted is not the id of a concern: permission here is the concern app.perms/permission, whose id is :app.perms/permission. Write permission or :app.perms/permission"}
+;;                  {:at [28 16] :level :error :names "::cast-into-box in the :concerns of casts is not the id of a concern"
+;;                    :kondo "::cast-into-box in the :concerns of casts is not the id of a concern: cast-into-box here is app.perms/cast-into-box, a var of another namespace, and a concern's keyword is its own id. Where app.perms/cast-into-box is a concern, write cast-into-box or :app.perms/cast-into-box"}
+;;                  {:at [29 17] :level :error :names "::count in the :concerns of counts names no concern that rec/defconcern defines"
+;;                    :kondo "::count in the :concerns of counts names no concern that rec/defconcern defines: a keyword there is a concern's id"}
+;;                  {:at [30 4] :level :error :names "^::permission on keyed is not the id of a concern"
+;;                    :kondo "^::permission on keyed is not the id of a concern: permission here is the concern app.perms/permission, whose id is :app.perms/permission. Write ^:app.perms/permission or ^{:concerns #{permission}}"}
+;;                  {:at [31 6] :level :error :names "^::permission on unkeyed is not the id of a concern"
+;;                    :kondo "^::permission on unkeyed is not the id of a concern: permission here is the concern app.perms/permission, whose id is :app.perms/permission. Write ^:app.perms/permission or ^{:concerns #{permission}}"}]
+;;         :cold [{:at [26 15] :level :error :names "::permission in the :concerns of moves is not the id of a concern"
+;;                  :kondo "::permission in the :concerns of moves is not the id of a concern: permission here is app.perms/permission, a var of another namespace, and a concern's keyword is its own id. Where app.perms/permission is a concern, write permission or :app.perms/permission"}
+;;                {:at [27 25] :level :error :names "::permission in the :concerns of counted is not the id of a concern"
+;;                  :kondo "::permission in the :concerns of counted is not the id of a concern: permission here is app.perms/permission, a var of another namespace, and a concern's keyword is its own id. Where app.perms/permission is a concern, write permission or :app.perms/permission"}
+;;                {:at [28 16] :level :error :names "::cast-into-box in the :concerns of casts is not the id of a concern"
+;;                  :kondo "::cast-into-box in the :concerns of casts is not the id of a concern: cast-into-box here is app.perms/cast-into-box, a var of another namespace, and a concern's keyword is its own id. Where app.perms/cast-into-box is a concern, write cast-into-box or :app.perms/cast-into-box"}
+;;                {:at [29 17] :level :error :names "::count in the :concerns of counts names no concern that rec/defconcern defines"
+;;                  :kondo "::count in the :concerns of counts names no concern that rec/defconcern defines: a keyword there is a concern's id"}]}
 (ns extra.e69-referred-keyword (:require [recognitum.core :as rec] [app.perms :as perms :refer [permission cast-into-box]]))
 (rec/defconcern audit "Checks an auditor reads.")
 (rec/defproven-in Ballot [voter]
   rec/checks
-  (moves [] ::permission (some? voter))
-  (counted [] #{::audit ::permission} (some? voter))
-  (casts [] ::cast-into-box (some? voter))
-  (counts [] ::count (some? voter))
-  (fine [] #{permission :app.perms/permission ::audit audit} (some? voter)))
+  ^{:concerns ::permission} (moves [] (some? voter))
+  ^{:concerns #{::audit ::permission}} (counted [] (some? voter))
+  ^{:concerns [::cast-into-box]} (casts [] (some? voter))
+  ^{:concerns #{::count}} (counts [] (some? voter))
+  ^::permission (keyed [] (some? voter))
+  (^{::permission false} unkeyed [] (some? voter))
+  ^{:concerns #{permission :app.perms/permission ::audit audit}} (fine [] (some? voter))
+  ^::perms/permission (fine-key [] (some? voter)))

@@ -27,7 +27,10 @@
            :recognitum/bound-twice          {:level :error}
            :recognitum/wait-cycle           {:level :error}
            :recognitum/checks-after-protocol {:level :error}
-           :recognitum/misplaced-meta       {:level :error}
            :recognitum/clause-flag          {:level :error}
            :recognitum/misplaced-flag       {:level :error}
-           :recognitum/undeclared-concern   {:level :error}}}
+           :recognitum/undeclared-concern   {:level :error}
+           :recognitum/written-twice        {:level :error}
+           :recognitum/concerns-form        {:level :error}
+           :recognitum/name-clash           {:level :error}
+           :recognitum/unknown-concern-key  {:level :warning}}}

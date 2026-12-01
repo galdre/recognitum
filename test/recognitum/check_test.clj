@@ -51,6 +51,24 @@
   (testing "a concern, a bundle check, or a check of a type of the keyword's namespace is accepted"
     (is (map? (rec/union ::perms/permission ::perms/may-cast ::ballot/choice ::ballot/officer-active)))))
 
+(deftest a-keyword-naming-nothing-in-the-base-of-except-is-refused-when-the-selection-is-built
+  (is (= :recognitum/unknown-name (:error (second (refusal #(rec/except ::perms/permision ::perms/permission))))))
+  (is (= :recognitum/unknown-name
+         (:error (second (refusal #(rec/union rec/shape (rec/except ::ballot/chioce ::ballot/choice))))))))
+
+(def same-permission "A second var holding the concern `perms/permission`." perms/permission)
+
+(def lookalike "A map with an `:id` that is no concern and no check." {:id ::lookalike :kind :check})
+
+(deftest a-keyword-names-a-concern-or-bundle-check-only-by-the-var-of-its-own-id
+  (testing "a var of another name that holds a concern names nothing"
+    (is (= :recognitum/unknown-name (:error (second (refusal #(rec/union ::same-permission))))))
+    (is (= :recognitum/unknown-name (:error (second (refusal #(rec/proves? h/italian-job ::same-permission)))))))
+  (testing "a var holding a map whose :id is the keyword, but which is no check, names nothing"
+    (is (= :recognitum/unknown-name (:error (second (refusal #(rec/union ::lookalike))))))
+    (is (= :recognitum/unknown-name (:error (second (refusal #(rec/checks-of ::lookalike Ballot))))))
+    (is (= :recognitum/unknown-name (:error (second (refusal #(rec/check (rec/draft Ballot) ::lookalike))))))))
+
 (deftest an-own-check-id-a-type-lacks-is-refused-when-the-selection-meets-the-type
   (is (= ["recognitum.example.ballot/Ballot has no check :recognitum.example.ballot/chioce, and no concern or bundle check is named :recognitum.example.ballot/chioce"
           {:error :recognitum/unknown-name :name ::ballot/chioce :type 'recognitum.example.ballot/Ballot}]
@@ -158,6 +176,29 @@
           (let [d (into (rec/draft T) {::ballot/ballot-box-id 1})]
             (is (= [r r] (rec/check-all [d (into (rec/draft T) {::ballot/ballot-box-id 1})] sel)))))))))
 
+(rec/defproven Chain [x]
+  rec/checks
+  (x [] (int? x))
+  (positive [x] (pos? x))
+  (small [positive] (< x 10))
+  (tiny [small] (< x 5)))
+
+(deftest the-hint-of-a-pulled-back-check-says-whether-it-ran
+  (let [sel (rec/except rec/every ::small)
+        hint #(get-in (rec/check (assoc (rec/draft Chain) ::x %) sel) [:pulled-back ::small])]
+    (testing "a removed check that failed ran"
+      (is (= {:waited-on-by #{::tiny}
+              :hint (str ::small " ran although an except removed it, because " ::tiny " waits on it,"
+                         " and a check runs whenever a check that waits on it runs. To leave it out, also"
+                         " remove " ::tiny ".")}
+             (hint 20))))
+    (testing "a removed check that a failure blocked did not run"
+      (is (= {:waited-on-by #{::tiny}
+              :hint (str ::small " was part of the run although an except removed it, because " ::tiny
+                         " waits on it. It did not run, because a check that it waits on, directly or through"
+                         " other checks, failed. To leave it out, also remove " ::tiny ".")}
+             (hint -1))))))
+
 ;;; ------------------------------------------------------------------ proves?
 
 (deftest proves?-holds-for-every-sealed-value-and-asks-a-drafts-memory
@@ -234,38 +275,40 @@
       (is (= [1 true] (update (engine-runs #(merge v {::a 5 ::crew #{:y}})) 1 rec/sealed?)))
       (is (= 1 @lookups)))))
 
-(rec/defproven Twelve [f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11]
-  rec/checks
-  (f0 [] (int? f0))
-  (f1 [] (int? f1))
-  (f2 [] (int? f2))
-  (f3 [] (int? f3))
-  (f4 [] (int? f4))
-  (f5 [] (int? f5))
-  (f6 [] (int? f6))
-  (f7 [] (int? f7))
-  (f8 [] (int? f8))
-  (f9 [] (int? f9))
-  (f10 [] (int? f10))
-  (f11 [] (int? f11)))
+(defn- twelve-in
+  "Defines `Twelve`, twelve fields each with a check that reads that field alone, in a namespace
+  made for the call, so that no earlier run has filled the type's cache of runners. Returns
+  the namespace."
+  []
+  (let [n (create-ns (gensym "recognitum.check-test.twelve"))
+        fields (mapv #(symbol (str "f" %)) (range 12))]
+    (binding [*ns* n]
+      (refer-clojure)
+      (eval `(rec/defproven ~'Twelve ~fields
+               rec/checks
+               ~@(for [f fields] (list f [] (list 'int? f))))))
+    n))
 
 (deftest a-seal-builds-no-runner-for-a-draft-that-passes-everything-or-past-a-thousand-masks
   ;; each check reads its own field alone, so each set of fields a draft changes is its own mask
-  (let [ks (mapv #(keyword "recognitum.check-test" (str "f" %)) (range 12))
-        v (map->Twelve (zipmap ks (range)))
+  (let [n (twelve-in)
+        ks (mapv #(keyword (str (ns-name n)) (str "f" %)) (range 12))
+        v (@(ns-resolve n 'map->Twelve) (zipmap ks (range)))
         writing (fn [bits x] (reduce (fn [d i] (if (bit-test bits i) (assoc d (ks i) x) d)) (rec/draft v) (range 12)))
         error (fn [f] (try (f) nil (catch clojure.lang.ExceptionInfo e (:error (ex-data e)))))
         builds (atom 0)
         runner runner/runner]
-    (with-redefs [runner/runner (fn [& args] (swap! builds inc) (apply runner args))]
-      (is (= v (rec/seal (rec/draft v))))
-      (is (= 0 @builds) "a draft that passes every check runs none")
-      (doseq [bits (range 1 1100)]
-        (rec/seal (writing bits 100)))
-      (is (= 1000 @builds) "one runner for each of the first thousand masks, none after")
-      (is (= :recognitum/check-failed (error #(rec/seal (writing 2r101 "x"))))
-          "a mask kept still runs its checks")
-      (is (= :recognitum/check-failed (error #(rec/seal (writing 2r110000000000 "x"))))
-          "a mask past the thousand still runs its checks")
-      (is (= 100 (::f11 (rec/seal (writing 2r110000000000 100)))))
-      (is (= 1000 @builds)))))
+    (try
+      (with-redefs [runner/runner (fn [& args] (swap! builds inc) (apply runner args))]
+        (is (= v (rec/seal (rec/draft v))))
+        (is (= 0 @builds) "a draft that passes every check runs none")
+        (doseq [bits (range 1 1100)]
+          (rec/seal (writing bits 100)))
+        (is (= 1000 @builds) "one runner for each of the first thousand masks, none after")
+        (is (= :recognitum/check-failed (error #(rec/seal (writing 2r101 "x"))))
+            "a mask kept still runs its checks")
+        (is (= :recognitum/check-failed (error #(rec/seal (writing 2r110000000000 "x"))))
+            "a mask past the thousand still runs its checks")
+        (is (= 100 ((ks 11) (rec/seal (writing 2r110000000000 100)))))
+        (is (= 1000 @builds)))
+      (finally (remove-ns (ns-name n))))))

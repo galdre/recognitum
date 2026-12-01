@@ -16,6 +16,7 @@
   those of the waits the forms list and the gates the bindings name; check
   bodies are not read for cycles."
   (:require [clj-kondo.hooks-api :as api]
+            [clojure.set :as set]
             [clojure.string :as str]))
 
 ;; ---------------------------------------------------------------- helpers
@@ -240,30 +241,13 @@
 
 ;; ----------------------------------------------------------- clause parse
 
-(defn- concern-symbol?
-  "Whether node is a symbol that names a concern this lint knows."
-  [node]
-  (boolean (when (sym node) (= :concern (some-> (resolved node) concern-status)))))
-
 (defn- clause-parts
-  "(name [waits] flags? \"doc\"? body...): flags, a keyword, a symbol or a set of them written
-  after the waits with more forms after it, is the clause's concerns and :override. With input?
-  true, the clause binds a bundle's input: a symbol there is its body, unless it names a concern."
-  ([clause] (clause-parts clause false))
-  ([clause input?]
-   (let [[nm waits & more] (:children clause)
-         x (first more)
-         flags (when (and (or (api/keyword-node? x) (= :set (api/tag x))
-                              (and (sym x) (or (not input?) (concern-symbol? x))))
-                          (next more))
-                 x)
-         more (if flags (rest more) more)
-         doc (when (and (api/string-node? (first more)) (next more)) (first more))]
-     {:name nm :waits (when (= :vector (api/tag waits)) (:children waits)) :waits-node waits
-      :flags-node flags :flags (when flags (if (= :set (api/tag flags)) (:children flags) [flags]))
-      :doc doc :body (if doc (rest more) more) :meta (:meta clause)})))
-
-(defn- input-parts "An input clause's parts." [clause] (clause-parts clause true))
+  "(name [waits] \"doc\"? body...)."
+  [clause]
+  (let [[nm waits & more] (:children clause)
+        doc (when (and (api/string-node? (first more)) (next more)) (first more))]
+    {:name nm :waits (when (= :vector (api/tag waits)) (:children waits)) :waits-node waits
+     :doc doc :body (if doc (rest more) more) :node clause}))
 
 (defn- def-of
   "`(def nm doc nil)`, or `(def nm nil)` without a docstring."
@@ -283,67 +267,27 @@
         :when (api/keyword-node? k)]
     [k v]))
 
-;; The only test that fails when this stops recording a concern's usage is the clj-kondo run over
-;; test/corpus, which `clojure -X:test` does not run. After a change here, run
-;; `bb test/corpus/corpus_check.bb`: it covers a concern written as a symbol, with an alias and
-;; as a keyword.
 (def ^:private input-remedy
-  "an input clause takes no concern or :override; they go after a check's waits")
+  "an input clause takes no concern and no :override")
 
 (def ^:dynamic *lang*
   "The language of the lint of the form at hand: :clj, or :cljs in a .cljc file's second pass."
   nil)
 
+(def ^:dynamic *lint-file*
+  "The file of the lint of the form at hand."
+  nil)
+
 (defn- referred-elsewhere
   "For ::c, written in namespace ns: the var {:ns :name} that c resolves to through the ns form,
   where it is of another namespace and ns defines no concern c. The macros, which run on the
-  JVM, refuse such a keyword: it is a keyword of ns, and the var's id is of the var's
-  namespace."
+  JVM, refuse such a keyword for a concern: it is a keyword of ns, and the var's id is of the
+  var's namespace."
   [ns c]
   (when (not= :cljs *lang*)
     (let [r (api/resolve {:name c})]
       (when (and r (:ns r) (not= ns (:ns r)) (not (:concern (get @registry [ns c]))))
         r))))
-
-(defn- undeclared-concern!
-  "Report ::c on clause nm, where c resolves to r, a var of another namespace: the message gives
-  the concern's two right spellings, as the macros do where the lint knows r for a concern. A
-  var of clojure.core is no concern, and the message says so, as the macros do."
-  [k nm c {rns :ns rname :name :as r}]
-  (let [full (symbol (str rns) (str rname))
-        id (keyword (str rns) (str rname))]
-    (finding! k :recognitum/undeclared-concern
-              (if (= 'clojure.core rns)
-                (str "::" c " on " nm " names no concern that rec/defconcern defines")
-                (str "::" c " on " nm " is not the id of a concern: " c " here is "
-                     (if (= :concern (concern-status r))
-                       (str "the concern " full ", whose id is " id ". Write " c " or " id)
-                       (str full ", a var of another namespace, and a keyword flag is a concern's own id."
-                            " Where " full " is a concern, write " c " or " id)))))))
-
-(defn- concern-usages
-  "::c and ::alias/c among a clause's flags become usages of the concern var, at the keyword;
-  a symbol, c or alias/c, is a usage itself. One that names a var that no rec/defconcern defines
-  is reported, and so is ::c where c is a var that the ns form refers from another namespace;
-  one that names nothing is clj-kondo's unresolved symbol or var. The usages are read outside
-  the scope of the fields and the checks' names, which a flag does not see."
-  [ns clause]
-  (for [k (:flags clause)
-        :let [s (sym k)]
-        :when (or s (and (api/keyword-node? k) (:namespaced? k)))
-        :let [kw (:k k)
-              c (when-not s (symbol (name kw)))
-              node (if s (bare k) (at (symbol (namespace kw) (name kw)) k))
-              elsewhere (when-not (or s (namespace kw)) (referred-elsewhere ns c))
-              target (cond s (resolved k)
-                           (namespace kw) (api/resolve {:name (api/sexpr node)})
-                           :else {:ns ns :name c})]]
-    (do (cond elsewhere
-              (undeclared-concern! k (api/sexpr (:name clause)) c elsewhere)
-              (= :not-a-concern (some-> target concern-status))
-              (finding! k :recognitum/not-a-concern
-                        (str (api/sexpr node) " is not a concern: no rec/defconcern defines it")))
-        node)))
 
 (defn- full-keyword
   "The keyword a keyword node reads as in namespace ns."
@@ -356,30 +300,14 @@
           :else (keyword (str ns) (name kw)))))
 
 (defn- show-flag
-  "A flag node as the macros write it: a keyword of namespace ns as ::name, any other keyword
-  in full; a set with its members in the order of their text."
+  "A node as the macros write it: a keyword of namespace ns as ::name, any other keyword as
+  written; a set with its members in the order of their text."
   [ns node]
   (cond (api/keyword-node? node)
         (let [full (full-keyword ns node)]
-          (if (= (str ns) (namespace full)) (str "::" (name full)) (str full)))
+          (if (= (str ns) (namespace full)) (str "::" (name full)) (str node)))
         (= :set (api/tag node)) (str "#{" (str/join " " (sort (map #(show-flag ns %) (:children node)))) "}")
         :else (str node)))
-
-(defn- flag-node?
-  "Whether node reads only as a flag, where the lint can tell: a keyword, a symbol of a concern
-  the lint knows, or a set holding one of those."
-  [node]
-  (let [flag? #(or (api/keyword-node? %) (concern-symbol? %))]
-    (boolean (or (flag? node) (and (= :set (api/tag node)) (some flag? (:children node)))))))
-
-(defn- clause-head
-  "The head of clause nm as it should be written, up to its body: its waits, the flag nodes
-  flags (nils left out) in one place, and its docstring as \"...\" where doc is one."
-  [ns nm waits-node flags doc]
-  (let [fs (distinct (mapcat #(if (= :set (api/tag %)) (map (partial show-flag ns) (:children %)) [(show-flag ns %)])
-                             (remove nil? flags)))]
-    (str "(" nm " " waits-node " " (if (next fs) (str "#{" (str/join " " (sort fs)) "}") (first fs))
-         (when doc " \"...\""))))
 
 (defn- concern-id-node?
   "Whether node is a keyword that is the id of a concern this lint knows."
@@ -389,97 +317,242 @@
                (when (namespace k)
                  (= :concern (concern-status {:ns (symbol (namespace k)) :name (symbol (name k))})))))))
 
-(defn- flag-alone!
-  "Report a check clause whose body is one form that is only a concern, where the lint can tell:
-  a concern's id or symbol it knows, or a set holding one, as the macros refuse it; and ::c, or
-  a set holding it, where c resolves to a concern of another namespace that the lint knows, as
-  the macros refuse ::c in the flags' place."
-  [ns {:keys [waits-node flags-node doc body] :as clause}]
-  (when-not (next body)
-    (let [x (first body)
-          nm (api/sexpr (:name clause))
-          one? #(or (concern-id-node? ns %) (concern-symbol? %))
-          not-id (fn [k] (when (and (api/keyword-node? k) (:namespaced? k) (not (namespace (:k k))))
-                           (let [c (symbol (name (:k k)))
-                                 r (referred-elsewhere ns c)]
-                             (when (and r (= :concern (concern-status r))) [k c r]))))
-          kids (if (= :set (api/tag x)) (:children x) [x])]
-      (cond
-        (some one? kids)
-        (finding! x :recognitum/misplaced-flag
-                  (str (show-flag ns x) ", the whole body of " nm ", is a flag, so " nm " has flags and no"
-                       " body: a concern after a clause's waits is one of its flags, and the body follows"
-                       " the flags, as in " (clause-head ns nm waits-node [flags-node x] doc) " body)"))
-        :else
-        (when-let [[k c r] (some not-id kids)]
-          (undeclared-concern! k nm c r))))))
+;; ------------------------------------------- what a file defines, in order
 
-(defn- misplaced-flags!
-  "Report a clause whose body, the forms after its flags and docstring, holds before its last
-  form a form that reads only as a flag, as the macros refuse it: no flag is read there. With
-  bundle, the clause binds an input of that bundle."
-  [ns {:keys [name waits-node flags-node doc body]} bundle]
-  (let [before (butlast body)]
-    (when-let [found (seq (filter flag-node? before))]
-      (let [nm (api/sexpr name)
-            what (if bundle (str "input clause " nm " of " (api/sexpr bundle)) nm)
-            shown (map #(show-flag ns %) found)
-            listed (if (next shown) (str (str/join ", " (butlast shown)) " and " (last shown)) (first shown))
-            place (cond (not (identical? (first found) (first before))) (str "after other forms in the body of " what)
-                        doc (str "after the docstring of " what)
-                        flags-node (str "after " (show-flag ns flags-node) " on " what)
-                        :else (str "in the body of " what))
-            head (str (clause-head ns nm waits-node (cons flags-node found) doc) " ...)")]
-        (finding! (first found) :recognitum/misplaced-flag
-                  (str listed ", written " place ", " (if (next found) "are" "is")
-                       " in the body, where no flag is read: "
-                       (if bundle
-                         input-remedy
-                         (str "a clause's flags follow its waits, before its docstring, and several go"
-                              " in one set, as in " head))))))))
+(defonce ^{:doc "[file lang] -> {:at [row col] :concerns #{name} :types {name [type what]}}: the
+  concerns and the types' fields and checks defined so far in the lint of the file, in its order.
+  A form at or before :at starts a new lint of the file."}
+  files (atom {}))
 
-(defn- misplaced-meta!
-  "Report metadata written on node, the place named: a clause, its name or waits, or a
-  section's head. The macros read none there, and refuse it. nm names the clause in the remedy;
-  with input? true, the clause binds a bundle's input."
-  [node place nm input?]
-  (when-let [ms (seq (:meta node))]
-    (let [k (some #(when (and (api/keyword-node? %)
-                              (or (:namespaced? %) (namespace (:k %)) (= :override (:k %))))
-                     %)
-                  ms)]
-      (finding! (first ms) :recognitum/misplaced-meta
-                (str (str/join " " (map #(str "^" %) ms)) " on " place ": "
+(defn- in-order!
+  "The state of the file at hand, emptied where node starts a new lint of it."
+  [node]
+  (let [{:keys [row col]} (meta node)
+        k [*lint-file* *lang*]]
+    (get (swap! files (fn [m]
+                        (let [s (get m k)]
+                          (assoc m k (if (and s (pos? (compare [row col] (:at s))))
+                                       (assoc s :at [row col])
+                                       {:at [row col] :concerns #{} :types {}})))))
+         k)))
+
+(defn- file-concerns
+  "The names of the concerns that namespace n defines, as this lint can see them: for the
+  namespace at hand, ns, those its file defines before node; for another, those this run saw or
+  the cache holds."
+  [ns n state]
+  (if (= n ns)
+    (:concerns state)
+    (into (set (for [[[rn c] v] @registry :when (and (= rn n) (:concern v))] c))
+          (for [s (cached-names n)
+                :let [t (str s)]
+                :when (str/ends-with? t concern-mark)]
+            (symbol (subs t 0 (- (count t) (count concern-mark))))))))
+
+;; ------------------------------------------- a clause's concerns, as metadata
+
+(defn- falsy? [v] (and v (api/token-node? v) (contains? #{false nil} (api/sexpr v))))
+
+(defn- key-kind
+  "What a metadata key node names in namespace ns: [:read k] for :concerns and :override;
+  [:id k] for a concern's id this lint knows; [:not-id r] for ::c where c resolves to r, a
+  concern of another namespace; [:other k] for any other qualified keyword; nil otherwise."
+  [ns k]
+  (let [kw (:k k)]
+    (cond (contains? #{:concerns :override} kw) [:read kw]
+          (not (or (:namespaced? k) (namespace kw))) nil
+          (concern-id-node? ns k) [:id (full-keyword ns k)]
+          :else (let [r (when (and (:namespaced? k) (not (namespace kw)))
+                          (referred-elsewhere ns (symbol (name kw))))]
+                  (cond (nil? r) [:other (full-keyword ns k)]
+                        (= :concern (concern-status r)) [:not-id r]
+                        ;; ::c where c is a var of another namespace this lint cannot judge
+                        (nil? (concern-status r)) nil
+                        :else [:other (full-keyword ns k)])))))
+
+(defn- read-entries
+  "The metadata entries of node that the macros read on a check's clause or its name, with their
+  kind: [kind key-node value-node]."
+  [ns node]
+  (for [[k v] (meta-entries node)
+        :let [[kind] (key-kind ns k)]
+        :when (contains? #{:read :id} kind)]
+    [kind k v]))
+
+(defn- show-value
+  "A metadata value node as the macros write it."
+  [ns node]
+  (if (contains? #{:set :vector :list} (api/tag node))
+    (let [kids (map #(show-flag ns %) (:children node))]
+      (case (api/tag node)
+        :set (str "#{" (str/join " " (sort kids)) "}")
+        :vector (str "[" (str/join " " kids) "]")
+        :list (str "(" (str/join " " kids) ")")))
+    (show-flag ns node)))
+
+(defn- show-entry
+  "A metadata entry as the macros write it: ^:k or ^::k where its value is true, else ^{k v}."
+  [ns [_ k v]]
+  (if (or (nil? v) (and (api/token-node? v) (true? (api/sexpr v))))
+    (str "^" (show-flag ns k))
+    (str "^{" (show-flag ns k) " " (show-value ns v) "}")))
+
+(defn- undeclared-concern!
+  "Report ::c, the node k, on clause nm, where c resolves to r, a var of another namespace: the
+  message gives the concern's right spellings, as the macros do where the lint knows r for a
+  concern. With key? true, k is a metadata key; else an element of :concerns. A var of
+  clojure.core is no concern, and the message says so, as the macros do."
+  [k nm c {rns :ns rname :name :as r} key?]
+  (let [full (symbol (str rns) (str rname))
+        id (keyword (str rns) (str rname))
+        shown (if key? (str "^::" c " on " nm) (str "::" c " in the :concerns of " nm))]
+    (finding! k :recognitum/undeclared-concern
+              (cond (= 'clojure.core rns)
+                    (str shown " names no concern that rec/defconcern defines: a keyword there is a concern's id")
+                    (= :concern (concern-status r))
+                    (str shown " is not the id of a concern: " c " here is the concern " full ", whose id is " id
+                         ". Write " (if key? (str "^" id " or ^{:concerns #{" c "}}") (str c " or " id)))
+                    :else
+                    (str shown " is not the id of a concern: " c " here is " full ", a var of another namespace,"
+                         " and a concern's keyword is its own id. Where " full " is a concern, write " c " or " id)))))
+
+;; The only test that fails when this stops recording a concern's usage is the clj-kondo run over
+;; test/corpus, which `clojure -X:test` does not run. After a change here, run
+;; `bb test/corpus/corpus_check.bb`: it covers a concern written as a symbol, with an alias and
+;; as a keyword.
+(defn- element-usage
+  "An element of a clause's :concerns, the node k, as clj-kondo reads it: a usage of the
+  concern's var, or nil. A symbol, c or alias/c, is a usage itself; ::c and ::alias/c are usages
+  of the var at the keyword. Reported: ::c where c is a var that the ns form refers from another
+  namespace; a keyword of no namespace; and one that names a var that no rec/defconcern defines,
+  where the lint knows the var: a bundle or a bundle's check that this run has read, or a var
+  of a namespace in clj-kondo's cache. A plain var of a file that clj-kondo lints for the first
+  time is not reported. One that names nothing is clj-kondo's unresolved symbol or var."
+  [ns nm k]
+  (let [s (sym k)]
+    (cond
+      (and (api/keyword-node? k) (not (or (:namespaced? k) (namespace (:k k)))))
+      (finding! k :recognitum/undeclared-concern
+                (str (:k k) " in the :concerns of " nm " names no concern that rec/defconcern defines:"
+                     " a keyword there is a concern's id"))
+
+      (or s (api/keyword-node? k))
+      (let [kw (:k k)
+            c (when-not s (symbol (name kw)))
+            node (if s (bare k) (at (symbol (namespace kw) (name kw)) k))
+            elsewhere (when-not (or s (namespace kw)) (referred-elsewhere ns c))
+            target (cond s (resolved k)
+                         (namespace kw) (api/resolve {:name (api/sexpr node)})
+                         :else {:ns ns :name c})]
+        (cond elsewhere (undeclared-concern! k nm c elsewhere false)
+              (= :not-a-concern (some-> target concern-status))
+              (finding! k :recognitum/not-a-concern
+                        (str (api/sexpr node) " is not a concern: no rec/defconcern defines it")))
+        node)
+
+      :else
+      (finding! k :recognitum/not-a-concern
+                (str k " in the :concerns of " nm " is not a concern: a concern is written as its symbol or its id")))))
+
+(defn- unknown-key!
+  "Warn of k, a qualified keyword key on clause nm that is no concern's id, where its namespace
+  defines a concern this lint can see: the macros ignore the key, so the check carries no
+  concern for it."
+  [ns nm k full state]
+  (let [n (symbol (namespace full))
+        known (file-concerns ns n state)]
+    (when (seq known)
+      (finding! k :recognitum/unknown-concern-key
+                (str "^" (show-flag ns k) " on " nm " names no concern of " n ", whose concerns are "
+                     (str/join ", " (sort known)) ": the macros ignore the key, so " nm
+                     " carries no concern for it")))))
+
+(defn- clause-concerns!
+  "Report what the macros refuse in the metadata of a check's clause and of its name, and warn
+  of a key that names no concern of a namespace that defines some. Returns the usages of the
+  concerns written there, read outside the scope of the fields and the checks' names, which
+  metadata does not see."
+  [ns {name-node :name clause :node} state]
+  (let [nm (api/sexpr name-node)
+        places [[(str "the clause " nm) clause] [(str "the name of " nm) name-node]]
+        twice (let [ks (fn [n] (set (for [[kind k] (read-entries ns n)]
+                                      (if (= :read kind) (:k k) (full-keyword ns k)))))]
+                (set/intersection (ks clause) (ks name-node)))]
+    (doseq [[_ k] (read-entries ns clause)
+            :when (contains? twice (if (#{:concerns :override} (:k k)) (:k k) (full-keyword ns k)))]
+      (finding! k :recognitum/written-twice
+                (str (show-flag ns k) " is written on both the clause " nm " and its name: write it in one place")))
+    ;; Where one concern key is on both, the finding above names it already.
+    (when (empty? (disj twice :override))
+      (let [concern-entries (fn [n] (seq (remove (fn [[_ k]] (= :override (:k k))) (read-entries ns n))))
+            on-c (concern-entries clause)
+            on-n (concern-entries name-node)]
+        (when (and on-c on-n)
+          (finding! (second (first on-c)) :recognitum/written-twice
+                    (str "the concerns of " nm " are written on both the clause, as "
+                         (str/join " " (map #(show-entry ns %) on-c)) ", and its name, as "
+                         (str/join " " (map #(show-entry ns %) on-n)) ": write them in one place")))))
+    (doall
+     (for [[place n] places
+           [k v] (meta-entries n)
+           :let [[kind x] (key-kind ns k)]
+           u (case kind
+               :read (when (= :concerns x)
+                       (cond (api/map-node? v)
+                             (let [ks (take-nth 2 (:children v))]
+                               (finding! v :recognitum/concerns-form
+                                         (str "^{:concerns " v "} on " place ": the value of :concerns is a"
+                                              " concern or a collection of concerns other than a map"
+                                              (when (and (seq ks) (every? #(or (sym %) (api/keyword-node? %)) ks))
+                                                (str ", as in ^{:concerns #{" (str/join " " (sort (map #(show-flag ns %) ks)))
+                                                     "}}"))))
+                               nil)
+                             (contains? #{:set :vector :list} (api/tag v))
+                             (keep #(element-usage ns nm %) (:children v))
+                             (falsy? v) nil
+                             :else (keep #(element-usage ns nm %) [v])))
+               :id (when-not (falsy? v) [(at (symbol (namespace x) (name x)) k)])
+               :not-id (do (undeclared-concern! k nm (symbol (name (:k k))) x true) nil)
+               :other (do (unknown-key! ns nm k x state) nil)
+               nil)
+           :when u]
+       u))))
+
+(defn- override?
+  "Whether a clause is an override: :override, true, on it or its name."
+  [ns clause]
+  (boolean
+   (some (fn [n] (some (fn [[kind k v]] (and (= :read kind) (= :override (:k k)) (not (falsy? v))))
+                       (read-entries ns n)))
+         [(:node clause) (:name clause)])))
+
+(defn- misplaced!
+  "Report a check's concerns or :override written on node, a place where the macros do not read
+  them. nm names the clause in the remedy; with input? true, the place is an input clause's."
+  [ns node place nm input?]
+  (when-let [es (seq (read-entries ns node))]
+    (let [shown (str/join " " (map #(show-entry ns %) es))]
+      (finding! (second (first es)) :recognitum/misplaced-flag
+                (str shown " on " place ": "
                      (if input?
                        input-remedy
-                       (str "a clause takes no metadata; its concerns and :override go after its waits, as in ("
-                            nm " [waits] " (or k "::concern") " body)")))))))
+                       (str "a check's concerns and :override are read on its clause or on its name, as in "
+                            shown " (" (or nm "name") " [waits] body)")))))))
 
-(defn- clause-flags!
-  "Report what the macros refuse in a clause's flags and metadata: metadata on the clause, its
-  name or its waits; a flag other than :override and a concern; and, for an input clause of
-  bundle, any flag."
-  ([c] (clause-flags! c nil))
-  ([{:keys [name waits-node flags flags-node] :as c} bundle]
-   (let [nm (api/sexpr name)
-         what (if bundle (str "input clause " nm " of " (api/sexpr bundle)) nm)
-         input? (some? bundle)]
-     (misplaced-meta! c (if bundle what (str "the clause " nm)) nm input?)
-     (misplaced-meta! name (str "the name of " what) nm input?)
-     (misplaced-meta! waits-node (str "the waits of " what) nm input?)
-     (if (and bundle flags-node)
-       (finding! flags-node :recognitum/clause-flag (str flags-node " on " what ": " input-remedy))
-       (doseq [f flags
-               :when (not (or (sym f)
-                              (and (api/keyword-node? f)
-                                   (or (:namespaced? f) (namespace (:k f)) (= :override (:k f))))))]
-         (finding! f :recognitum/clause-flag
-                   (if (api/keyword-node? f)
-                     (str "unknown flag " f " on " nm ": a clause's flags are :override and concerns")
-                     (str "a clause's flags are keywords and concerns' symbols: " f " on " nm))))))))
+(defn- input-clause!
+  "Report what the macros refuse of an input clause of bundle: a check's concerns or :override
+  on it, its name or its waits."
+  [ns {:keys [name waits-node node]} bundle]
+  (let [what (str "input clause " (api/sexpr name) " of " (api/sexpr bundle))]
+    (misplaced! ns node what nil true)
+    (misplaced! ns name (str "the name of " what) nil true)
+    (misplaced! ns waits-node (str "the waits of " what) nil true)))
 
-(defn- override? [clause]
-  (some #(= :override (:k %)) (:flags clause)))
+(defn- check-clause!
+  "Report what the macros refuse of a check's clause outside its metadata: a check's concerns or
+  :override on its waits."
+  [ns {:keys [name waits-node]}]
+  (misplaced! ns waits-node (str "the waits of " (api/sexpr name)) (api/sexpr name) false))
 
 (defn- sections
   "Split a defining form's tail into [{:bundle node :clauses [...]}... {:own [...]}]."
@@ -534,12 +607,19 @@
 
 (declare defconcern* defcontext* defchecks* defcopy* defproven*)
 
-(defn defconcern [{:keys [node ns]}]
-  (binding [*pin* (pin-of node)] (defconcern* node ns)))
+(defn defconcern [{:keys [node ns lang filename]}]
+  (binding [*pin* (pin-of node) *lang* lang *lint-file* filename] (defconcern* node ns)))
 
 (defn- defconcern* [node ns]
-  (let [[_ nm doc] (:children node)]
-    (swap! registry assoc [ns (sym nm)] {:concern true})
+  (let [[_ nm doc] (:children node)
+        state (in-order! node)
+        c (sym nm)]
+    (when-let [[t what] (and c (not= :cljs *lang*) (get (:types state) c))]
+      (finding! nm :recognitum/name-clash
+                (str c " is the name of a " what " of " t ", " (keyword (str ns) (str c)) ": a concern, a check and"
+                     " a field of one namespace do not share a name. Rename the concern or the " what)))
+    (when c (swap! files update [*lint-file* *lang*] update :concerns conj c))
+    (swap! registry assoc [ns c] {:concern true})
     {:node (apply lst (tok 'do)
                   (if (api/string-node? doc) (lst (tok 'def) nm doc (tok nil)) (lst (tok 'def) nm (or doc (tok nil))))
                   (marker-defs [(symbol (str (sym nm) concern-mark))]))}))
@@ -553,12 +633,13 @@
              (lst (tok 'def) nm doc sel)
              (lst (tok 'def) nm (apply lst (tok 'do) (remove nil? [doc sel]))))}))
 
-(defn defchecks [{:keys [node ns lang]}]
-  (binding [*pin* (pin-of node) *lang* lang] {:node (defchecks* node ns)}))
+(defn defchecks [{:keys [node ns lang filename]}]
+  (binding [*pin* (pin-of node) *lang* lang *lint-file* filename] {:node (defchecks* node ns)}))
 
 (defn- defchecks* [node ns]
   (let [[_ nm & more] (:children node)
         [doc [inputs & tail]] (doc-split more)
+        state (in-order! node)
         secs (sections tail)
         clauses (map clause-parts (mapcat :own secs))
         named (filter (comp sym :name) clauses)
@@ -571,22 +652,21 @@
     (swap! registry assoc [ns (sym nm)] shape)
     (doseq [c (:checks shape)] (swap! registry assoc [ns c] {:check true}))
     (doseq [c clauses] (doseq [b (:body c)] (check-body! b #{} false false)))
-    (doseq [c clauses] (clause-flags! c))
-    (doseq [c clauses] (misplaced-flags! ns c nil) (flag-alone! ns c))
-    (doseq [c clauses :when (override? c)]
-      (finding! (some #(when (= :override (:k %)) %) (:flags c)) :recognitum/clause-flag
+    (doseq [c clauses] (check-clause! ns c))
+    (doseq [c clauses :when (override? ns c)]
+      (finding! (:name c) :recognitum/clause-flag
                 (str ":override on " (api/sexpr (:name c)) ": a bundle's check replaces no check; :override is for a"
                      " clause of a type that replaces a check of a bound bundle")))
-    (doseq [t (keep :checks-token secs)] (misplaced-meta! t (str (api/sexpr t)) "name" false))
+    (doseq [t (keep :checks-token secs)] (misplaced! ns t (str (api/sexpr t)) nil false))
     (cycles! (for [c named] [(sym (:name c)) (:name c)]) (:waits shape) str)
     (apply lst (tok 'do)
            (def-of nm doc)
            (concat
             (marker-defs (markers (sym nm) shape))
-            (for [c clauses] (def-of (:name c) (:doc c)))
+            (for [c clauses] (def-of (bare (:name c)) (:doc c)))
             [(apply lst (tok 'do)
                     (concat (keep :checks-token secs)
-                            (mapcat (partial concern-usages ns) clauses)
+                            (mapcat #(clause-concerns! ns % state) clauses)
                             (map #(vct (:waits %)) clauses)))
              (lst (tok 'fn) inputs
                   (vct (concat (map (comp in-body :body) clauses) (map fresh (:children inputs)))))]))))
@@ -653,8 +733,8 @@
                        (for [v (vals (into {} (map (juxt (comp sym second) second)) (reverse pairs)))]
                          (copied-def v (get (:docs copy) (sym v)) ((:documented copy) (sym v))))))}))))
 
-(defn defproven [{:keys [node ns lang]}]
-  (binding [*pin* (pin-of node) *lang* lang] {:node (defproven* node ns)}))
+(defn defproven [{:keys [node ns lang filename]}]
+  (binding [*pin* (pin-of node) *lang* lang *lint-file* filename] {:node (defproven* node ns)}))
 
 (defn- when-extant-field
   "The field named by ^{:when-extant field} on a bundle binding, checked against
@@ -701,7 +781,7 @@
                        (cond (simple-symbol? s) (when (own s) s)
                              (qualified-symbol? s) (let [r (resolved w)]
                                                      (when (or (override-of r) (bundle-of r) (check-of r)) r)))))
-        clause-node (fn [c] (if (override? c) (resolved (:name c)) (sym (:name c))))
+        clause-node (fn [c] (if (:override? c) (resolved (:name c)) (sym (:name c))))
         gate-edges (into {} (for [{:keys [var shape gate]} bindings :when gate, c (:checks shape)]
                               [{:ns (:ns var) :name c} #{gate}]))
         wait-edges (merge
@@ -767,6 +847,35 @@
                    (some (fn [[[n _] v]] (and (= n ns) (:checks-unknown v))) @registry))
       w)))
 
+(defn- name-clash!
+  "Report a field or a check of type T whose id is that of a concern defined before it in this
+  file, as the macros refuse it: an own check or a field by its name in ns, a check of a bound
+  bundle by its name in the bundle's namespace, where the last definition this run saw under
+  that name is a concern. Records the type's fields and checks, so that a later defconcern of
+  one of their names is reported."
+  [ns T field-nodes own-clauses bound state]
+  (let [t (symbol (str ns) (str (sym T)))
+        own (concat (for [f field-nodes] [f "field" ns])
+                    (for [c own-clauses :when (simple-symbol? (sym (:name c)))] [(:name c) "check" ns])
+                    (for [[{:keys [bundle]} shape] bound
+                          :let [bns (:ns (resolved bundle))]
+                          :when bns
+                          c (:checks shape)]
+                      [bundle "check" bns c]))]
+    (when (not= :cljs *lang*)
+      (when-let [[n what bns c] (first (filter (fn [[n _ bns c]]
+                                                 (if c
+                                                   (:concern (get @registry [bns c]))
+                                                   (contains? (:concerns state) (sym n))))
+                                               own))]
+        (let [c (or c (sym n))]
+          (finding! n :recognitum/name-clash
+                    (str "the " what " " c " of " (sym T) " has the id of a concern, " (keyword (str bns) (str c))
+                         ": a concern, a check and a field of one namespace do not share a name. Rename the "
+                         what " or the concern")))))
+    (swap! files update [*lint-file* *lang*] update :types into
+           (for [[n what _ c] own :when (nil? c) :let [c (sym n)] :when c] [c [t what]]))))
+
 (defn- defproven* [node ns]
   (let [[_ T fields & tail] (:children node)
         field-nodes (:children fields)
@@ -780,9 +889,10 @@
         secs (remove :protocol all-secs)
         bundles (filter :bundle secs)
         shapes (map (comp bundle-shape :bundle) bundles)
-        clauses (map clause-parts (mapcat :own secs))
-        own-clauses (remove override? clauses)
-        overrides (filter override? clauses)
+        state (in-order! node)
+        clauses (map #(let [c (clause-parts %)] (assoc c :override? (override? ns c))) (mapcat :own secs))
+        own-clauses (remove :override? clauses)
+        overrides (filter :override? clauses)
         known (when (every? some? shapes)
                 (set (for [[{:keys [bundle]} shape] (map vector bundles shapes)
                            :let [bns (:ns (resolved bundle))]
@@ -800,8 +910,8 @@
     ;; input clauses against the bundle's inputs
     (doseq [[{:keys [bundle clauses]} shape] (map vector bundles shapes)
             :when (:inputs shape)
-            :let [named (set (map (comp sym :name input-parts) clauses))]]
-      (doseq [c clauses :let [n (:name (input-parts c))]
+            :let [named (set (map (comp sym :name clause-parts) clauses))]]
+      (doseq [c clauses :let [n (:name (clause-parts c))]
               :when (not (contains? (:inputs shape) (sym n)))]
         (finding! n :recognitum/unknown-input
                   (str "bundle " (sym bundle) " has no input " (sym n))))
@@ -834,12 +944,13 @@
                          (when what
                            (str ". A wait on a " what " is qualified: " (symbol (str ns) (str name)))))))))
     (doseq [c clauses] (doseq [b (:body c)] (check-body! b required false false)))
-    (doseq [c clauses] (clause-flags! c) (misplaced-flags! ns c nil) (flag-alone! ns c))
-    (doseq [{:keys [bundle clauses]} bundles, c clauses :let [p (input-parts c)]]
-      (clause-flags! p bundle)
-      (misplaced-flags! ns p bundle))
-    (doseq [t (concat (keep :checks-token secs) (keep :protocol all-secs))]
-      (misplaced-meta! t (str (api/sexpr t)) "name" false))
+    (doseq [c clauses] (check-clause! ns c))
+    (doseq [{:keys [bundle clauses]} bundles]
+      (misplaced! ns bundle (str "the binding of " (api/sexpr bundle)) nil false)
+      (doseq [c clauses] (input-clause! ns (clause-parts c) bundle)))
+    (doseq [t (keep :checks-token secs)]
+      (misplaced! ns t (str (api/sexpr t)) nil false))
+    (name-clash! ns T field-nodes own-clauses (map vector bundles shapes) state)
     (let [shape-check? #(contains? field-syms (sym (:name %)))
           invariants (remove shape-check? own-clauses)]
       ;; Fields are the outer scope. A shape check's name is a use of its field,
@@ -847,18 +958,18 @@
       ;; locals, seen by the waits but not by the bodies.
       (lst (tok 'do)
            (apply lst (tok 'defrecord) T (vct (map fresh field-nodes)) impls)
-           (vct (mapcat (partial concern-usages ns) clauses))
+           (vct (mapcat #(clause-concerns! ns % state) clauses))
            (lst (tok 'fn) fields
                 (vct (concat
                       [(apply lst (tok 'letfn)
-                              (vct (for [c invariants] (lst (:name c) (vct []) (tok nil))))
+                              (vct (for [c invariants] (lst (bare (:name c)) (vct []) (tok nil))))
                               (concat (keep :checks-token secs)
                                       (map (comp bare :bundle) bundles)
-                                      (map :name (remove :reported overrides))
+                                      (map (comp bare :name) (remove :reported overrides))
                                       (map #(vct (keep wait-use (:waits %))) clauses)
                                       [(vct (map (comp fresh :name) invariants))]))]
                       when-extants
-                      (map :name (filter shape-check? own-clauses))
-                      (mapcat (comp (partial mapcat (comp :body input-parts)) :clauses) bundles)
+                      (map (comp bare :name) (filter shape-check? own-clauses))
+                      (mapcat (comp (partial mapcat (comp :body clause-parts)) :clauses) bundles)
                       (map (comp in-body :body) clauses)
                       (map fresh field-nodes))))))))

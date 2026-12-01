@@ -29,7 +29,8 @@ Every block of Clojure on this page runs, in order, in one namespace. A test eva
 blocks and compares each result with the comment that shows it:
 [how the code blocks are kept true](#how-the-code-blocks-of-the-readme-and-of-docs-are-kept-true)
 describes the test. A comment `;; => x` gives the value of the form before it. A comment
-`;; ExceptionInfo: message` gives the class and the message of what the form before it throws.
+`;; ExceptionInfo: message` gives the class and the message of what the form before it throws,
+or of the first of its causes that has that class.
 The namespace is this one:
 
 ```clojure
@@ -57,7 +58,7 @@ depend on.
 | | `recognitum.define.checks` | A type's checks: its own clauses compiled and the checks its bundle bindings bring. | `recognitum.body`, `recognitum.define.bundles`, `recognitum.define.clauses`, `recognitum.define.methods`, `recognitum.record` |
 | | `recognitum.define.methods` | The sections of methods: protocols, interfaces, hints, and each method's function. | `recognitum.body`, `recognitum.define.clauses` |
 | | `recognitum.define.bundles` | What `defchecks`, `defcopy` and `defconcern` expand to, and the bundle values they build. | `recognitum.body`, `recognitum.define.clauses`, `recognitum.select` |
-| | `recognitum.define.clauses` | What a definition's symbols name, one clause of checks with its flags, and the refusals every defining form shares. | `recognitum.body`, `recognitum.record.probe` |
+| | `recognitum.define.clauses` | What a definition's symbols name, one clause of checks with its concerns and `:override`, and the refusals every defining form shares. | `recognitum.body`, `recognitum.record.probe` |
 | | `recognitum.record` | Defines a type from compiled checks: its type map, its installed write and the handle that holds its access key. | `recognitum.proof`, `recognitum.record.draft`, `recognitum.record.memory`, `recognitum.record.probe`, `recognitum.record.reports`, `recognitum.record.runs`, `recognitum.record.types`, `recognitum.record.values`, `recognitum.record.views`, `recognitum.select` |
 | | `recognitum.record.walk` | Seals, or opens as drafts, the values that a walk of a nested shape reaches. | `recognitum.proof`, `recognitum.record.draft`, `recognitum.record.reports`, `recognitum.record.runs`, `recognitum.record.selection`, `recognitum.record.types`, `recognitum.record.values`, `recognitum.select` |
 | | `recognitum.record.runs` | Runs the checks a selection names in one value or in many, in one run of the engine. | `recognitum.record.draft`, `recognitum.record.memory`, `recognitum.record.probe`, `recognitum.record.reports`, `recognitum.record.selection`, `recognitum.record.types`, `recognitum.record.values`, `recognitum.select` |
@@ -150,13 +151,19 @@ engine: to use another one is to change this namespace.
 
 ## The record layer
 
-`recognitum.record` gives a type its meaning: which checks a constructor, a write, a seal and
-a probe run, what a draft remembers, and what a redefinition does to the values of the earlier
-definition. The docstring of the namespace states the terms, and the docstring of each
+`recognitum.record` and its children give a type its meaning: which checks a constructor, a
+write, a seal and a probe run, what a draft remembers, and what a redefinition does to the
+values of the earlier definition. `recognitum.record` itself holds `define-type`. The functions
+that act on a value are in its children: `recognitum.record.values` (`make`, `draft`, `clean`,
+`seal`, `sealed?`, `proves?`), `recognitum.record.runs` (`check`, `recheck`, `check-all`,
+`recheck-all`), `recognitum.record.probe`, `recognitum.record.walk`, and
+`recognitum.record.types` (`type-of`, and how a value prints). The docstrings of
+`recognitum.record` and `recognitum.record.values` state the terms, and the docstring of each
 function states its rules. The pages under [reference/](reference/README.md) state the same
 rules in the form in which a user of `recognitum.core` meets them.
 
-The layer has three other namespaces. The first two work when a macro expands:
+Besides `recognitum.record` and its children, the layer has three parts. The first two work
+when a macro expands:
 
 - `recognitum.define` and its children parse the form of each defining macro, refuse the
   mistakes that they can see, and emit one form that calls `recognitum.record/define-type`.
@@ -165,16 +172,17 @@ The layer has three other namespaces. The first two work when a macro expands:
   `(&extant? k)` to ask whether a field is present, and `(&fetch source key)` and
   `(&fetch-each source keys)` for a source.
 - `recognitum.select` holds the selections, and works out which checks a selection selects
-  in a type. `recognitum.record` calls it when a function is given a selection.
+  in a type. `recognitum.record.selection` and the other children of `recognitum.record` call
+  it when a function is given a selection.
 
 ### Defining a type without the macros
 
 `(recognitum.record/define-type spec wiring)` defines a type and returns a map that describes
-it. This map is **the type**: the functions of `recognitum.record` take it, or find it from a
-value, a draft or a class.
+it. This map is **the type**: the functions of `recognitum.record` and of its children take
+it, or find it from a value, a draft or a class.
 
 `wiring` names the proof strategy and three functions of the engine. `recognitum.core` passes
-this strategy and these functions. The aliases `key-class`, `engine` and `record` are those of
+this strategy and these functions. The aliases are those of
 [the namespace of this page's examples](#the-examples-on-this-page):
 
 ```clojure
@@ -548,8 +556,8 @@ guarantees, and it is the full statement. In short:
 One thing is not guaranteed: that `with-meta` keeps proof. `seal` takes the metadata of the map
 that it seals, so a caller sets metadata before it seals.
 
-The record layer adds to the printing. `recognitum.record` gives `recognitum.proof.Proven` a
-`print-method` entry. For a value whose type `recognitum.record/define-type` defined, the
+The record layer adds to the printing. `recognitum.record.types` gives `recognitum.proof.Proven`
+a `print-method` entry. For a value whose type `recognitum.record/define-type` defined, the
 entry prints the tag of the type before the map. The `reading` of the record layer's example
 prints so:
 
@@ -741,7 +749,7 @@ hold the code to them:
 |---|---|---|
 | The proof layer | `recognitum.proof`, and each method of its two protocols | `recognitum.key-class-test` |
 | The check engine | `recognitum.engine` and its four functions, in it and its children | `recognitum.engine-test` |
-| The record layer | `recognitum.record` and its functions | The other namespaces under `test/recognitum`. Most of them call the layer through `recognitum.core`. |
+| The record layer | `recognitum.record`, its children, and their functions | The other namespaces under `test/recognitum`. Most of them call the layer through `recognitum.core`. |
 | The dependencies between the layers | `design/layers.edn` | `recognitum.layers-test` |
 
 ### How the code blocks of the README and of `docs/` are kept true

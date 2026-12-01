@@ -27,6 +27,10 @@
   ;; Checks the formatting of the paths .cljfmt.edn names; fix rewrites what check reports.
   ;;   clojure -M:fmt check
   ;;   clojure -M:fmt fix
+  ;; The pattern leaves out the files whose clauses carry metadata written before the clause:
+  ;; cljfmt aligns such a clause's body under its wait vector, and has no way to leave one
+  ;; form alone.
   :fmt {:extra-deps {dev.weavejester/cljfmt {:mvn/version "0.16.4"}}
-        :main-opts ["-m" "cljfmt.main" "--file-pattern" "\\.(?:clj[csx]?|bb|edn)$"]}}}
+        :main-opts ["-m" "cljfmt.main" "--file-pattern"
+                    "^(?!(?:demo/(?:authz|potion)|recognitum/example/(?:ballot|perms)|corpus/usage/app/(?:ballot|perms|tally)|corpus/extra/e59_concern_symbol)\\.clj$).*\\.(?:clj[csx]?|bb|edn)$"]}}}
 

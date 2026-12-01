@@ -1,8 +1,9 @@
 # The definition form
 
 `rec/defproven` and `rec/defproven-in` take the same form. This page states everything the form
-takes and everything it refuses. Until its [last section](#a-recdefproven-in-type), the page is
-about a type that `rec/defproven` defines.
+takes and everything it refuses. Until the section
+[A `rec/defproven-in` type](#a-recdefproven-in-type), the page is about a type that
+`rec/defproven` defines.
 
 ```text
 (rec/defproven T [field ...] checks-section ... method-section ...)
@@ -11,9 +12,10 @@ field            a plain symbol, or ^:optional and a plain symbol
 checks-section   rec/checks clause ...
                  bundle input-clause ...
                  ^{:when-extant field} bundle input-clause ...
-clause           (name [wait ...] flags? "docstring"? body ...)
+clause           ^metadata? (^metadata? name [wait ...] "docstring"? body ...)
 input-clause     (input [] body ...)
-flags            a concern | :override | #{flag ...}
+metadata         {:concerns concerns, :override true, concern-id true, other-key value, ...}
+concerns         a concern | #{concern ...} | [concern ...] | (concern ...)
 method-section   protocol-or-interface method ...
 method           (name [this parameter ...] body ...)
 ```
@@ -46,7 +48,8 @@ The example defines one type with every part of the form. The page's other examp
   (kind  [] "the kind is text" (string? kind))
   (grams [] "the weight is a positive whole number" (pos-int? grams))
   (seeds [] "the seeds are a set" (set? seeds))
-  (heavy-enough [] food-safety "a loaf weighs at least 400 g" (<= 400 grams))
+  ^::food-safety
+  (heavy-enough [] "a loaf weighs at least 400 g" (<= 400 grams))
   (seeds-are-named [heavy-enough] (rec/when-extant seeds (every? string? seeds)))
 
   Describe
@@ -150,7 +153,7 @@ refused, and so is a clause that stands before any head.
 ## A check clause
 
 ```text
-(name [wait ...] flags? "docstring"? body ...)
+^metadata? (^metadata? name [wait ...] "docstring"? body ...)
 ```
 
 A clause of `rec/checks` defines a **check**.
@@ -159,11 +162,13 @@ A clause of `rec/checks` defines a **check**.
   refused. A check named after a field is that field's **shape check**. The shape check of an
   optional field passes, without running its body, where the field is absent.
 - **The waits** are a vector, which may be empty. [Waits](#waits) states what goes in it.
-- **The flags** are optional. [Flags](#flags) states what they are and where they go.
-- **The docstring** is optional. A string is the docstring only where more forms follow it: a
-  string that is the last form of a clause is the body.
-- **The body** is one or more forms. The check passes when the body's last form returns exactly
-  `true`. Anything else that the body returns is the check's **failure data**, whether or not
+- **The metadata** on the clause or on its name is optional. It carries the check's concerns
+  and `:override`: [Concerns and `:override`](#concerns-and-override) states how.
+- **The docstring** is optional. A string right after the waits is the docstring only where
+  more forms follow it: a string that is the last form of a clause is the body.
+- **The body** is every form after the waits and the docstring, one or more, evaluated in
+  order. No form of it is read for anything but its value. The check passes when the body's
+  last form returns exactly `true`. Anything else that the body returns is the check's **failure data**, whether or not
   it is truthy.
 
 ```clojure
@@ -185,14 +190,15 @@ A clause of `rec/checks` defines a **check**.
 ;; => [true true true]
 ```
 
-A clause takes no metadata: metadata on a clause, on its name or on its waits is refused.
+Metadata that is not a check's concerns or `:override` is a key of the user's, wherever it is
+written, and the definition is read as without it.
 
 ```clojure
 (mapv refused?
-      '[(rec/defproven Bun [grams] rec/checks ^:fresh (grams [] true))
-        (rec/defproven Bun [grams] rec/checks (^:fresh grams [] true))
-        (rec/defproven Bun [grams] rec/checks (grams ^:fresh [] true))])
-;; => [true true true]
+      '[(rec/defproven Kept [grams] rec/checks ^:fresh (grams [] true))
+        (rec/defproven Kept [grams] rec/checks (^:fresh grams [] true))
+        (rec/defproven Kept [grams] rec/checks (grams ^:fresh [] true))])
+;; => [false false false]
 ```
 
 ## Waits
@@ -255,54 +261,146 @@ Refused in a wait vector:
 
 [when-checks-run.md](when-checks-run.md) states which checks each call runs, and in what order.
 
-## Flags
+## Concerns and `:override`
 
-The flags of a clause are the concerns that its check carries, and `:override`.
+A **concern** is a mark that `rec/defconcern` defines. A check carries a concern where the
+metadata of its clause, or of its clause's name, names it. The metadata is written before the
+clause, as the examples here write it, or before the name, as in `(^::organic seeds [] ...)`; the
+two places mean the same. Three keys are read there:
 
-- **A concern** is a mark that `rec/defconcern` defines. A flag names it by the symbol of its
-  var, or by its id, which is the keyword named after that var in the namespace that defined
-  it.
-- **`:override`** makes the clause replace a check of a bundle that the type binds.
+- **`:concerns`** holds one concern, or a set, a vector or a list of them. A concern is written
+  as the symbol of its var, `organic`, through an alias, `farm/organic`, or as its id, the
+  keyword named after that var in the namespace that defined it, `::organic`. A concern written
+  twice is carried once.
+- **A concern's id as a key**, `^::organic`, gives the check that concern where its value is
+  neither `false` nor `nil`; `^::organic` is `^{::organic true}`. With `false` or `nil` the key
+  gives no concern.
+- **`:override`**, true, makes the clause replace a check of a bundle that the type binds.
   [The binding of a bundle](#the-binding-of-a-bundle) states the form.
 
-**The flags go right after the waits, before the docstring, and several flags go in one set.**
-A keyword, a symbol or a set of them in that place is read as the flags only where more forms
-follow it; where it is the last form of the clause, it is the body.
+In one place the keys add up: `^::organic ^{:concerns #{food-safety}}` carries both concerns.
+A check's concerns are written in one place, the clause or its name: a clause whose clause and
+name each write a concern is refused. `:override` writes no concern, and may sit in either place.
+Every other key is the user's, and is ignored, a key that names no concern included: a
+misspelled `^::organc` gives the check no concern. The clj-kondo hook warns of such a key
+([editor-support.md](editor-support.md)).
 
 ```clojure
 (rec/defconcern organic "What the organic label requires.")
 
 (rec/defproven Bagel [grams ^:optional seeds]
   rec/checks
-  (grams [] food-safety (pos-int? grams))
-  (seeds [] ::organic "the seeds are a set" (set? seeds))
-  (seeded [] #{food-safety organic} "a bagel has seeds" (rec/extant? seeds)))
+  ^::food-safety
+  (grams [] (pos-int? grams))
+  ^::organic
+  (seeds [] "the seeds are a set" (set? seeds))
+  ^{:concerns #{food-safety organic}}
+  (seeded [] "a bagel has seeds" (rec/extant? seeds))
+  (^{:concerns #{organic}} named [] (some? grams))
+  ^{::organic false}
+  (weighed [] (pos? grams)))
 
 [(rec/checks-of food-safety Bagel) (rec/checks-of organic Bagel)]
-;; => [#{::grams ::seeded} #{::seeds ::seeded}]
+;; => [#{::grams ::seeded} #{::seeds ::seeded ::named}]
 ```
 
-Refused in a clause:
+Refused in a clause's metadata:
 
-- in the flags' place, a symbol that names no concern;
-- in the flags' place, a keyword that is neither `:override` nor a concern's id;
-- in the flags' place, a set that holds anything but keywords and symbols, such as `#{42}`;
-- a keyword that is a flag, a concern's symbol, or a set that holds either, written later in
-  the clause and before the body's last form, where no flag is read: after the docstring, after
-  another flag, or among the body's forms;
-- a check whose whole body is a concern, since that check has flags and no body.
+- a map as the value of `:concerns`;
+- in `:concerns`, a symbol that names no concern, and a keyword that is no concern's id;
+- `::name` as an element of `:concerns` or as a key, on the clause or its name and whatever its
+  value, where `name` is a concern that the namespace refers from another: the keyword is of
+  this namespace, and the concern's id is of its own. Write `name`, or the id in full;
+- one key, `:concerns`, `:override` or one concern's id, written on both the clause and its
+  name, whatever the two values;
+- a concern written on each of the clause and its name, by `:concerns` or by a concern's id,
+  whatever the keys and the values;
+- `:concerns`, `:override` or a concern's id written on a clause's waits, on `rec/checks`, on a
+  bundle binding's head, or on an input clause or its name, where they are not read.
 
 ```clojure
 (mapv refused?
-      '[(rec/defproven Bun [grams] rec/checks (grams [] str true))
-        (rec/defproven Bun [grams] rec/checks (grams [] :fresh true))
-        (rec/defproven Bun [grams] rec/checks (grams [] :food-safety true))
-        (rec/defproven Bun [grams] rec/checks (grams [] #{42} true))
-        (rec/defproven Bun [grams] rec/checks (grams [] "doc" food-safety true))
-        (rec/defproven Bun [grams] rec/checks (grams [] food-safety organic true))
-        (rec/defproven Bun [grams] rec/checks (grams [] (pos? grams) food-safety true))
-        (rec/defproven Bun [grams] rec/checks (grams [] food-safety))])
+      '[(rec/defproven Bun [grams] rec/checks ^{:concerns {food-safety true}} (grams [] true))
+        (rec/defproven Bun [grams] rec/checks ^{:concerns #{fresh}} (grams [] true))
+        (rec/defproven Bun [grams] rec/checks ^{:concerns :food-safety} (grams [] true))
+        (rec/defproven Bun [grams] rec/checks ^::organic (^{::organic false} grams [] true))
+        (rec/defproven Bun [grams] rec/checks ^::organic (^{:concerns #{food-safety}} grams [] true))
+        (rec/defproven Bun [grams] rec/checks ^{::organic false} (^::food-safety grams [] true))
+        (rec/defproven Bun [grams] rec/checks (grams ^::organic [] true))
+        (rec/defproven Bun [grams] ^::organic rec/checks (grams [] true))])
 ;; => [true true true true true true true true]
+```
+
+**The concerns and `:override` are read in the metadata alone.** A concern or `:override`
+written among the clause's forms, right after the waits, after the docstring or as the body's
+last form, is a form of the body like any other, and gives the check no concern. A check whose
+whole body is a concern fails whenever it runs, since its body returns the concern and not
+`true`.
+
+```clojure
+(rec/defproven-in Crust [grams]
+  rec/checks
+  (baked [] food-safety (pos-int? grams))
+  (browned [] #{::organic} "a crust is brown" (pos-int? grams))
+  (whole [] food-safety))
+
+[(rec/checks-of food-safety Crust) (rec/checks-of organic Crust)]
+;; => [#{} #{}]
+```
+
+A concern, a check and a field of one namespace do not share a name, as two vars do not: a type
+whose field or check has a concern's id is refused, a check of a bundle it binds included, and
+so is `rec/defconcern` where the concern's id is that of a field or a check of a current type,
+whatever the type's namespace.
+
+```clojure
+(mapv refused?
+      '[(rec/defproven Bun [organic] rec/checks (ok [] true))
+        (rec/defproven Bun [grams] rec/checks (food-safety [] true))])
+;; => [true true]
+```
+
+### Wrapper macros
+
+A macro of the user's that writes a definition can give a check a concern either way: by
+`:concerns`, which takes the symbol it was handed as it is, or by the concern's id as a key,
+which needs the id. `defproven-audited` below adds its concern, `organic`, on each clause it is
+handed, so a clause handed to it writes its own concerns on the clause too, where the two add up.
+A clause handed to it that writes a concern on its name is refused, as the refusals above state
+for a concern written on each of the clause and its name. A wrapper cannot choose the place for
+itself: it cannot tell a concern's id written as a key from any other qualified key without
+resolving the keyword.
+
+```clojure
+(defmacro defproven-text
+  "rec/defproven of a type whose fields are text: each field gets a check that it is not blank,
+  in `concern`, before the checks of `clauses`."
+  [tname concern fields & clauses]
+  `(rec/defproven ~tname ~fields
+     rec/checks
+     ~@(for [f fields]
+         (with-meta (list f [] (list `string? f)) {:concerns #{concern}}))
+     ~@clauses))
+
+(defn- audited
+  "`clause`, carrying the concern `organic` as well, written as a key on the clause."
+  [clause]
+  (vary-meta clause assoc ::organic true))
+
+(defmacro defproven-audited
+  "rec/defproven whose checks, the clauses after `rec/checks`, all carry `organic`."
+  [tname fields marker & clauses]
+  `(rec/defproven ~tname ~fields ~marker ~@(map audited clauses)))
+
+(defproven-text Label food-safety [title])
+(defproven-audited Sack [weight volume]
+  rec/checks
+  (weight [] (pos? weight))
+  ^{:concerns #{food-safety}}
+  (volume [] (pos? volume)))
+
+[(rec/checks-of food-safety Label) (rec/checks-of organic Sack) (rec/checks-of food-safety Sack)]
+;; => [#{::title} #{::weight ::volume} #{::volume}]
 ```
 
 ## A check body
@@ -393,16 +491,16 @@ input of the bundle.
 (input [] body ...)
 ```
 
-- **An input clause** names an input, has an empty wait vector, and takes no flag, no
-  docstring and no metadata. Its body is written over the type's fields, as a check body is,
+- **An input clause** names an input, has an empty wait vector, and takes no concern, no
+  `:override` and no docstring. Its body is written over the type's fields, as a check body is,
   and reads no source.
 - **An input clause runs when a check that reads its input runs**, once for each such check.
 - **An input is absent where its clause reads an absent field.** A read of an absent input
   fails the bundle's check with `{:absent :input}`, where `:input` is the input's name as a
   keyword.
 - **`^{:when-extant field}` on the bundle's var** skips the binding's checks, as passing, while
-  that optional field is absent. A write that adds the field runs them. It is the only metadata
-  that a section's head takes.
+  that optional field is absent. A write that adds the field runs them. A check's concerns and
+  `:override` are refused on a section's head.
 - **A type binds a bundle once.** `rec/defcopy` makes a copy of a bundle under new names, which
   the type binds as another bundle.
 
@@ -412,7 +510,7 @@ input of the bundle.
 (rec/defproven Tart [grams ^:optional price]
   ^{:when-extant price}
   priced
-  (price [] (do (swap! input-runs inc) price))
+  (price [] (swap! input-runs inc) price)
 
   rec/checks
   (grams [] (pos-int? grams))
@@ -435,15 +533,15 @@ The input clause ran once for the failed write, in which `price-positive` alone 
 for the write that passed, in which both checks of the bundle ran.
 
 **A clause of `rec/checks` replaces one check of a bound bundle** where it is named by that
-check's var, with its namespace, and carries the flag `:override`:
+check's var, with its namespace, and carries `:override` in its metadata:
 
 ```text
-(bundle-ns/check [wait ...] :override "docstring"? body ...)
+^:override (bundle-ns/check [wait ...] "docstring"? body ...)
 ```
 
 The body is written over the type's fields. The check keeps its id, its concerns and its
 binding's `:when-extant`, and the bundle's other checks still wait on it. A replacement that
-carries a further concern writes both flags in one set: `#{:override organic}`.
+carries a further concern adds it in the same metadata: `^:override ^::organic`.
 
 ```clojure
 (rec/defproven Gift [grams]
@@ -452,7 +550,8 @@ carries a further concern writes both flags in one set: `#{:override organic}`.
 
   rec/checks
   (grams [] (pos-int? grams))
-  (bakery.loaf/price-positive [] :override "a gift is free" true))
+  ^:override
+  (bakery.loaf/price-positive [] "a gift is free" true))
 
 (rec/sealed? (map->Gift {::grams 500}))
 ;; => true
@@ -463,9 +562,9 @@ Refused in a binding, and in a replacement:
 - a bundle that the type binds twice;
 - an input clause that names no input of the bundle, an input that no clause binds, and two
   clauses for one input;
-- an input clause with a wait, with a flag or with metadata, and one whose body reads a source;
-- metadata on the bundle's var other than `:when-extant`, and a `:when-extant` that does not
-  name an optional field of the type;
+- an input clause with a wait, with a concern or `:override`, and one whose body reads a source;
+- a concern or `:override` on the bundle's var, and a `:when-extant` that does not name an
+  optional field of the type;
 - a clause whose name has a namespace and that lacks `:override`;
 - `:override` on a clause that is named by a bare name, by a bundle, or by a check of a bundle
   that the type does not bind;
@@ -480,22 +579,22 @@ Refused in a binding, and in a replacement:
         (rec/defproven Bun [grams] priced)
         (rec/defproven Bun [grams] priced (price [] grams) (price [] grams))
         (rec/defproven Bun [grams] priced (price [grams] grams))
-        (rec/defproven Bun [grams] priced (price [] food-safety grams))
-        (rec/defproven Bun [grams] priced (^:fresh price [] grams))
+        (rec/defproven Bun [grams] priced (price ^{:concerns #{food-safety}} [] grams))
+        (rec/defproven Bun [grams] priced (^::organic price [] grams))
         (rec/defproven Bun [grams] priced (price [] (rec/fetch in-stock grams)))
-        (rec/defproven Bun [grams] ^:fresh priced (price [] grams))
+        (rec/defproven Bun [grams] ^:override priced (price [] grams))
         (rec/defproven Bun [grams] ^{:when-extant grams} priced (price [] grams))
         (rec/defproven Bun [grams] ^{:when-extant cost} priced (price [] grams))
-        (rec/defproven Bun [grams] ^:fresh rec/checks (grams [] true))])
+        (rec/defproven Bun [grams] ^{:concerns #{organic}} rec/checks (grams [] true))])
 ;; => [true true true true true true true true true true true true]
 
 (mapv refused?
       '[(rec/defproven Bun [grams] priced (price [] grams)
           rec/checks (bakery.loaf/price-positive [] true))
-        (rec/defproven Bun [grams] rec/checks (grams [] :override true))
+        (rec/defproven Bun [grams] rec/checks ^:override (grams [] true))
         (rec/defproven Bun [grams] priced (price [] grams)
-          rec/checks (bakery.loaf/priced [] :override true))
-        (rec/defproven Bun [grams] rec/checks (bakery.loaf/price-positive [] :override true))
+          rec/checks ^:override (bakery.loaf/priced [] true))
+        (rec/defproven Bun [grams] rec/checks ^:override (bakery.loaf/price-positive [] true))
         (rec/defproven Bun [grams] priced (price [] grams)
           rec/checks (price-positive [] true))])
 ;; => [true true true true true]
@@ -575,14 +674,14 @@ Refused in a method section:
 - a checks section after a method section;
 - a head that is a class and not an interface, and a protocol or an interface that heads two
   sections;
-- metadata on the head;
-- a method that is not a list of a name, a vector of parameters and a body; a method with no
-  parameter; a parameter that is not a plain symbol;
+- a method that is not a list that begins with a name and a vector of parameters; a method
+  with no parameter; a parameter that is not a plain symbol;
 - a method that the section's protocol or interface does not declare, and a method that it
   declares with another number of parameters;
 - a method that more than one method of the interface matches, and a method whose hints match
   none;
-- a method written twice with the same number of parameters;
+- a method written twice: for a protocol, with the same number of parameters; for an
+  interface, with hints that choose the same method of the interface;
 - `equals` and `hashCode`, and every other method of `Object` but `toString`;
 - a method that an instance of the type already has as a map, such as `count` or `size` with no argument;
 - a type hint that names `T`;
@@ -599,7 +698,6 @@ Refused in a method section:
       '[(rec/defproven Bun [grams] Describe (describe [_] "a bun") rec/checks (grams [] true))
         (rec/defproven Bun [grams] java.util.ArrayList (size [_] 1))
         (rec/defproven Bun [grams] Describe (describe [_] "a bun") Describe (label [_] "bun"))
-        (rec/defproven Bun [grams] ^:fresh Describe (describe [_] "a bun"))
         (rec/defproven Bun [grams] Describe (describe [] "a bun"))
         (rec/defproven Bun [grams] Describe (describe [_ & more] "a bun"))
         (rec/defproven Bun [grams] Describe (price [_] 1))
@@ -617,7 +715,7 @@ Refused in a method section:
         (rec/defproven Bun [grams] java.util.function.BiConsumer (accept [_ x y] nil))
         (rec/defproven Bun [grams] bakery.loaf.Weighed (weight [_] 1) bakery.loaf.Tallied)])
 ;; => [true true true true true true true true true true
-;;     true true true true true true true true true true]
+;;     true true true true true true true true true]
 ```
 
 [The guide to methods](../guides/methods.md) works through a type with protocols and
@@ -717,7 +815,9 @@ definition keeps its entries and is not sealed. A write that changes it, a metho
 definition lists other than `toString`, and each call that would seal it or run checks on it
 throw an `ex-info` whose `:error` is `:recognitum/displaced`. A constructor held from before
 the redefinition throws one whose `:error` is `:recognitum/displaced-constructor`.
-`(rec/seal (rec/draft v))` proves such a value under the current definition.
+`(rec/seal (rec/draft v))` proves such a value under the current definition. Where `T` was
+defined again with `rec/defproven-in`, which has no drafts, `(rec/seal (map->T (into {} v)))`
+does, and the message of a write to the value names that call.
 
 [redefinition.md](redefinition.md) states every rule, with what counts as a redefinition, and
 what a draft, a class and a protocol extension held from before it do.
@@ -732,9 +832,9 @@ section named in each row lists the cases.
 | A name that is not a plain symbol, or that already names a var or another class in the namespace. | [What a definition makes](#what-a-definition-makes) |
 | Fields that are not a vector of one or more plain symbols, a field written twice, and more than 250 fields. | [Fields](#fields) |
 | A clause before any head, a head that names no bundle, protocol or interface, and `rec/checks` twice. | [Sections](#sections) |
-| A clause that lacks its name, its wait vector or its body, two clauses of one name, and metadata on a clause, its name or its waits. | [A check clause](#a-check-clause) |
+| A clause that lacks its name, its wait vector or its body, and two clauses of one name. | [A check clause](#a-check-clause) |
 | A wait that names no check the type has, and waits that form a cycle. | [Waits](#waits) |
-| A flag that is no concern and not `:override`, a flag out of its place, and a check whose whole body is a concern. | [Flags](#flags) |
+| A map of concerns, a concern that names nothing, `::name` of a referred concern, a key written on both a clause and its name, a concern written on each of them, a concern or `:override` where it is not read, and a concern that shares a name with a field or a check. | [Concerns and `:override`](#concerns-and-override) |
 | A body that names what it cannot read, or that reads a source where no read may be written. | [A check body](#a-check-body) |
 | A binding that does not give each input one clause, a bundle bound twice, a wrong `:when-extant`, and a replacement without `:override` or of a check that the type does not have. | [The binding of a bundle](#the-binding-of-a-bundle) |
 | A checks section after a method section, a method that the section cannot give, and interfaces that clash. | [Method sections](#method-sections) |

@@ -71,8 +71,9 @@ Now the form is evaluated again:
 | `rec/seal`, `rec/check`, `rec/recheck` | Throw the same, and run no check. |
 | `rec/check-all`, `rec/recheck-all`, where the value is among those given | Throw the same, before any check of any value or draft given runs. |
 | A method of a protocol that was extended to the class from outside the definition | Answers. |
-| `rec/draft` | A draft of the current definition that holds the value's entries and remembers nothing. |
-| `rec/drafting`, `rec/drafting-all` | Open the value as `rec/draft` does, and seal the result under the current definition. |
+| `rec/draft` | A draft of the current definition that holds the value's entries and remembers nothing. Where the current definition was made with `rec/defproven-in`, which has no drafts, it throws an `ex-info` whose `:error` is `:recognitum/no-drafts`. |
+| `rec/drafting` | Opens the value as `rec/draft` does, and seals the result under the current definition. |
+| `rec/drafting-all`, where the value is in the data | Opens the value as `rec/draft` does, and seals the result under the current definition. Where the type's name no longer names a definition of the type, it leaves the value as it is: `f` gets the value, and the seal fails and lists the value at its path with the `:error` `:recognitum/displaced`. |
 | `rec/seal-all`, where the value is in the shape | Fails, and lists the value at its path with the `:error` `:recognitum/displaced`. |
 | `rec/probe`, given the current class and the value as the map to ask about | Reads the value's entries, as it reads any map. |
 
@@ -104,7 +105,8 @@ selection, and for a keyword that names no check of the type: [selections.md](se
 states those two throws. Where one of these calls is given both the value and such a
 selection, which of the two throws comes is not promised.
 
-A write that changes nothing does not throw, and returns the value, which is still not sealed.
+A write that changes nothing does not throw. What it returns holds the same entries, and is
+still not sealed.
 `assoc` of the very object that a key holds, and `dissoc` of an absent key, change nothing. A
 write of an object that is equal to the one a key holds, and is not that object, changes the
 value, so it throws.
@@ -122,7 +124,13 @@ since the tag reads through the current `map->Coin`.
 
 Where the type's name no longer names a definition of the type, `rec/draft` of the value throws
 an `ex-info` whose `:error` is `:recognitum/no-current-definition`. That is the case after
-`ns-unmap` of the name, and where the name now names a plain record.
+`ns-unmap` of the name, and where the name now names a plain record. The message of a write to
+the value then says to evaluate the type's definition again before `(rec/seal (rec/draft v))`.
+
+Where the type was defined again with `rec/defproven-in`, which has no drafts, `rec/draft` of
+the value throws `:recognitum/no-drafts`, and the message of a write to the value names the
+current `map->T` instead: `(rec/seal (map->T (into {} v)))` runs the checks of the current
+definition on the entries of `v`.
 
 ### A value of a `rec/defproven-in` type
 
@@ -132,6 +140,8 @@ throw it for this value too: a write that changes the value, a method that the d
 lists, `rec/seal`, `rec/check`, `rec/recheck`, `rec/check-all` and `rec/recheck-all`. The type
 has no drafts, so the message names the current `map->T`, and such a value is proved again by
 making a new one: `(map->T (into {} v))`, then the checks that the code asks for.
+`rec/drafting-all` leaves such a value as it is: `f` gets the value, and the seal does not
+list it.
 
 ## Things held from before the redefinition
 
@@ -168,9 +178,9 @@ a draft of the current definition with `into`, as the last call shows.
 
 ## `instance?` and `rec/sealed?`
 
-For a `rec/defproven` type `T`, `(instance? T x)` and `(rec/sealed? x)` agree until `T` is
-redefined. Afterward they can disagree, because code may still name the class of the displaced
-definition:
+For a `rec/defproven` type `T`, every instance of `T` is sealed until `T` is redefined.
+Afterward `(instance? T x)` can be true of a value that is not sealed, and false of a sealed
+value of `T`, because code may still name the class of the displaced definition:
 
 - A function that ran `(instance? Coin x)` before the redefinition keeps the class it found
   then. Afterward its test is true of the displaced definition's values, which are not sealed,

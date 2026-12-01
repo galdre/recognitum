@@ -1,5 +1,159 @@
 # Changelog
 
+## 0.4.0 (2026-11-30)
+
+### Breaking
+
+- A check's concerns and `:override` are metadata, written before the whole clause or on the
+  clause's name. A clause no longer takes them after its waits.
+
+  ```clojure
+  ;; 0.3.4
+  (seeded [] #{food-safety organic} "a bagel has seeds" (rec/extant? seeds))
+  (bakery.loaf/price-positive [] :override "a gift is free" true)
+
+  ;; 0.4.0
+  ^{:concerns #{food-safety organic}} (seeded [] "a bagel has seeds" (rec/extant? seeds))
+  ^::organic (seeded [] "a bagel has seeds" (rec/extant? seeds))   ; one concern, by its id
+  (^{:concerns #{food-safety organic}} seeded [] "a bagel has seeds" (rec/extant? seeds))
+  ^:override (bakery.loaf/price-positive [] "a gift is free" true)
+  ```
+
+  A clause written for 0.3.4 with its concerns after the waits still compiles, and its check
+  then carries no concern. Every form after the waits is now a form of the body: the set is
+  evaluated and its value discarded, the string after it is a body form and not the docstring,
+  and no selection by `food-safety` or `organic` selects the check.
+
+  ```clojure
+  (rec/defproven-in Bagel [^:optional seeds]
+    rec/checks
+    (seeded [] #{food-safety organic} "a bagel has seeds" (rec/extant? seeds)))
+
+  (rec/checks-of organic Bagel)
+  ;; 0.3.4: #{::seeded}
+  ;; 0.4.0: #{}
+  ```
+
+  A clause written for 0.3.4 with `:override` after its waits is refused when the type is
+  defined: it names a bundle's check, and carries no `:override`. The message reads
+  "bakery.loaf/price-positive is qualified: write ^:override on the clause to replace that
+  bundle check".
+
+- A check's concerns are written in one place, the clause or its name. Concerns written on
+  both are refused when the type is defined, whatever the keys, and so is one key written on
+  both.
+
+  ```clojure
+  ^::audit (^{:concerns #{organic}} seeded [] "a bagel has seeds" (rec/extant? seeds))
+  ;; refused: the concerns of seeded are written on both the clause, as ^::audit, and its
+  ;; name, as ^{:concerns #{organic}}: write them in one place
+  ```
+
+  Write them together on one of the two: `^{:concerns #{audit organic}} (seeded [] ...)`.
+
+- Metadata other than a check's concerns and `:override` is ignored wherever it is written in
+  a definition: on a clause, its name or its waits, on `rec/checks`, on a protocol's or an
+  interface's head, on a bundle binding's head other than `:when-extant`, and on an input
+  clause. A qualified key that names no concern is ignored in the same way, and gives the check
+  no concern. On a protocol's or an interface's head, a check's concerns and `:override` are
+  ignored too. 0.3.4 refused all of these. A key written on a bundle check's name does not
+  reach the check's var: `(^:private ok [] ...)` in `rec/defchecks` defines a public var.
+
+- The three refusals that 0.3.1 added for a clause's concerns written after its waits are
+  gone with that form: a concern after the docstring or after another concern, `::name` of a
+  concern that another namespace defines, and a check whose whole body is a concern. Each of
+  these clauses now compiles, and its forms are forms of the body. `(allowed [] permission)`
+  defines a check that fails whenever it runs, because its body returns the concern and not
+  `true`.
+
+- A type is refused where one of its fields or checks, a check of a bundle it binds included,
+  has the id of a concern, and `rec/defconcern` is refused where the concern's id is that of a
+  field or a check of a current type, whatever the type's namespace. 0.3.4 accepted both, and
+  the concern's id then selected the check. Rename one of the two.
+
+  ```clojure
+  (rec/defconcern audit "What the auditor needs.")
+  (rec/defproven Tally [entries]
+    rec/checks
+    (entries [] (vector? entries))
+    (audit [] (every? map? entries)))
+  ;; 0.3.4: accepted, and ::audit selected the check
+  ;; 0.4.0: refused: the check audit of Tally has the id of a concern, ...
+  ```
+
+- `rec/proves?` of a draft by a selection other than `rec/every` that selects nothing in the
+  draft's type is false, whatever the draft holds and remembers, as it is for a value of a
+  `rec/defproven-in` type. 0.3.4 answered as for any other selection: true wherever the draft
+  held every required field and no undeclared key and remembered the shape checks of the fields
+  it held. `rec/check` by such a selection still runs nothing and answers `true`, and
+  `rec/selects-nothing?` tells such a selection apart.
+
+  ```clojure
+  (def d (into (rec/draft Visit) {::patient "Ada" ::doctor "Grace"}))
+  (rec/check d rec/every)
+  (rec/proves? d research)   ; no check of Visit carries research
+  ;; 0.3.4: true
+  ;; 0.4.0: false
+  ```
+
+- `rec/probe` and `rec/probe-all` refuse `overrides` that are neither a map nor nil, before any
+  check runs: they throw an `ex-info` whose `:error` is `:recognitum/not-a-map`. 0.3.4 took a
+  vector, a set or a string as no overrides, and threw an `IllegalArgumentException` for a
+  number or a keyword.
+
+### Added
+
+- `rec/defchecks` and `rec/defcopy` print a warning to `*err*` where a check's var replaces a
+  var of the namespace, such as a helper function, another bundle's check or the bundle's own
+  var. They refuse nothing new, and define what they defined before.
+  [docs/reference/names.md](docs/reference/names.md#a-name-that-is-taken) shows the warning.
+
+### Changed
+
+- The docstring of `rec/probe-all` and
+  [docs/reference/sources.md](docs/reference/sources.md#which-read-an-override-answers) state
+  which read an override answers: the read whose source expression has, when the read runs, a
+  value equal to the override's key. So an override under a function does not answer a read of
+  the var that holds it, nor a read made after the var was given a new function. An override
+  that no read finds is ignored, as before.
+- The clj-kondo hook reads a check's concerns and `:override` from the metadata of its clause
+  and its name, and reports the refusals above. It warns, as `:recognitum/unknown-concern-key`,
+  of a key on a clause or its name that is a qualified keyword of a namespace that defines
+  concerns, where the key names none of them, as a misspelled `^::organc` does.
+  [docs/reference/editor-support.md](docs/reference/editor-support.md) says how to turn the
+  warning off.
+- The clj-kondo hook no longer reports `:recognitum/misplaced-meta`, and its configuration no
+  longer sets that finding's level, so a project's setting of that level now sets nothing.
+  Metadata that the macros ignore draws no finding, and a check's concerns or `:override`
+  written where the macros refuse them is `:recognitum/misplaced-flag`. Three other findings are
+  new, each an error: `:recognitum/written-twice`, for a concern or a key written on both a clause
+  and its name; `:recognitum/concerns-form`, for a map as the value of `:concerns`; and
+  `:recognitum/name-clash`, for a concern that has the id of a field or a check of a type.
+
+### Fixed
+
+- Under an override of `rec/probe` or `rec/probe-all`, the failure data of a check whose read
+  failed names the source under `:fetch-failed`, as it does without the override. It named
+  the override function.
+- The refusal of a seal by a selection that selects nothing shows a `rec/fetching` selection
+  as `(rec/fetching ns/source)`, where it printed an internal map. For a selection other than
+  a concern, it advises a check that the selection would select, where it advised giving a
+  check the selection as a flag after its waits. For a concern, it advises writing the concern
+  in a check's metadata, and its two examples write it there; its one example wrote it after
+  the waits.
+- The message with which a write, a call of a method that the definition lists, `rec/seal`,
+  `rec/check`, `rec/recheck`, `rec/check-all` and `rec/recheck-all` refuse a value of a
+  displaced definition advises a call that works:
+  - where the type was defined again with `rec/defproven-in`,
+    `(rec/seal (ns/map->T (into {} v)))`. It advised `(rec/seal (rec/draft v))`, which throws
+    `:recognitum/no-drafts` for such a type;
+  - where the type's name no longer names a definition of the type, evaluating the definition
+    again before `(rec/seal (rec/draft v))`. It advised that call alone, which throws
+    `:recognitum/no-current-definition` there.
+- Under `:pulled-back`, the `:hint` of a check that a `rec/except` removed and that did not
+  run, because a check it waits on failed, says that it did not run. It said that the check
+  ran.
+
 ## 0.3.4 (2026-11-20)
 
 ### Changed
@@ -19,15 +173,35 @@
 
 ### Changed
 
-- The library's internal namespaces were reorganized, with no change to the public API of
-  `recognitum.core` or to behavior.
+- The library's internal namespaces were reorganized. The public names of `recognitum.core`
+  and their arguments did not change, and neither did what they return and throw. A caller
+  can meet four changes:
+  - A class that an internal namespace defines took the name of its new namespace. The class
+    of a draft, `recognitum.record.Draft` in 0.3.1, is `recognitum.record.draft.Draft`, as
+    `(class (rec/draft T))` and the message of a protocol function called on a draft show.
+    Code that names the old class, in `extend-protocol`, an import or a type hint, does not
+    load. `rec/draft?` is unaffected.
+  - Functions below `recognitum.core` that [docs/internals.md](docs/internals.md) names moved
+    to child namespaces: `make`, `draft`, `seal`, `sealed?` and `value-class` of
+    `recognitum.record` to `recognitum.record.values`, `type-of` to `recognitum.record.types`,
+    `sourced` to `recognitum.record.probe`, and `run-all` and `runner` of `recognitum.engine`
+    to `recognitum.engine.waves` and `recognitum.engine.runner`.
+  - The expansion of `rec/defproven` or `rec/defchecks` that was compiled ahead of time
+    against 0.3.1 or earlier calls `recognitum.record/sourced`, which 0.3.2 does not define.
+    Compile such code again.
+  - The docstrings of `rec/defproven` and `rec/defproven-in` are shorter. The rules that they
+    no longer state are in [docs/reference/defproven.md](docs/reference/defproven.md), which
+    is not on the class path of a program that depends on the library.
 
 ## 0.3.1 (2026-11-20)
 
 In this section, a **displaced** definition is a definition of a type that a later definition
 of the same name replaced. A **selection** is what `rec/check`, `rec/seal` and `rec/proves?`
 take to say which checks they mean: `rec/every`, a check's id, a concern, or a combination of
-these.
+these. A selection **asks the presence** of a required field where a run by it reports the
+field as missing: `rec/every`, `rec/shape` and `rec/pure` ask that of every required field,
+and a check's id or a concern asks it of each required field that its checks, or the checks
+they wait on, read.
 
 ### Added
 
@@ -39,7 +213,8 @@ these.
   `:recognitum/undeclared-concern` for `::name` where `name` is a var of another namespace. It
   cannot tell for a concern of a namespace that clj-kondo has not analyzed.
 - `recognitum.record/define-type`, the function below the macros, takes `:instead`: a string
-  that closes the message of the type's class constructor, which throws when code calls it.
+  that closes the message of the type's class constructor, which throws when code other than
+  the library calls it.
   The string tells the caller what to call in place of the constructor. An `:instead` that is
   not a string is refused, and so is one of more than 10000 characters.
 
@@ -84,14 +259,16 @@ these.
   the thread's interrupt flag is now set afterward. In 0.3.0 the flag was left cleared.
 - The refusal of a body in a bundle reads "an input", where it read "a input".
 - Under clj-kondo's `:missing-docstring` linter, a check that `rec/defcopy` copies from a
-  check with a docstring draws no warning. A check that is copied from a check without a
-  docstring still draws one.
+  check with a docstring draws no warning, once clj-kondo has analyzed the namespace that
+  defines the bundle. Until then, as on a fresh cache, every copied check draws one. A check
+  that is copied from a check without a docstring still draws one.
 - This file's section for 0.3.0 had entries that were wrong or incomplete, and lacked one
-  entry on `rec/drafting-all`. They are corrected below.
+  entry on `rec/drafting-all`. They are corrected in that section.
 
-Each of the fixes below changes what a call returns or throws, so each shows the call in 0.3.0
-and now, and what to write where code relied on the old result. The examples use two concerns,
-`permission` and `audit`, that the namespace `app.perms` defines with `rec/defconcern`.
+Each of the fixes that follow changes what a call returns or throws, so each shows the call in
+0.3.0 and now, and what to write where code relied on the old result. The examples use two
+concerns, `permission` and `audit`, that the namespace `app.perms` defines with
+`rec/defconcern`.
 
 - A flag (a concern or `:override`) that is written after a clause's docstring, or after the
   clause's first flag, is refused. 0.3.0 read it as a statement of the body, so the check did
@@ -192,7 +369,11 @@ and now, and what to write where code relied on the old result. The examples use
   ```
 
   Prove the value under the current definition, `(rec/seal (rec/draft old))`, and call the
-  current `map->Payment`.
+  current `map->Payment`. Where the current definition no longer declares a key that `old`
+  holds, the seal throws `:recognitum/undeclared-keys`: `dissoc` the key from the draft first.
+  Where the type is now defined with `rec/defproven-in`, `rec/draft` throws
+  `:recognitum/no-drafts`: prove the value with the current `map->Payment`, as
+  `(rec/seal (map->Payment (into {} old)))`.
 
 - `rec/check`, `rec/recheck`, `rec/check-all` and `rec/recheck-all` throw
   `:recognitum/displaced` for a value of a displaced definition of a `rec/defproven` type, as
@@ -207,7 +388,8 @@ and now, and what to write where code relied on the old result. The examples use
   ;; 0.3.1: throws :recognitum/displaced
   ```
 
-  Prove the value under the current definition first: `(rec/seal (rec/draft old))`.
+  Prove the value under the current definition first: `(rec/seal (rec/draft old))`, with the
+  two exceptions that the entry above states.
 
 - The same four functions throw `:recognitum/displaced-constructor` for a draft of a displaced
   definition, as a seal of such a draft does. 0.3.0 ran the displaced definition's checks.
@@ -252,8 +434,9 @@ and now, and what to write where code relied on the old result. The examples use
   were given. They now throw
   `:recognitum/unknown-name` for a keyword that names no check of the value's type, no concern
   and no bundle check, and `:recognitum/not-a-selection` for anything else that is not a
-  selection. `rec/proves?` of a draft that lacks a required field throws for them too, where
-  it answered false. `rec/proves?` still answers false, whatever it is given as the selection,
+  selection. `rec/proves?` of a draft that lacks a required field also throws these two errors
+  for such a selection, where 0.3.0 answered false; for a selection that it can read, it still
+  answers false. `rec/proves?` still answers false, whatever it is given as the selection,
   for a value of a displaced definition, a class and a plain map.
 
   ```clojure
@@ -285,12 +468,14 @@ and now, and what to write where code relied on the old result. The examples use
   (rec/check d rec/every)
   ;; => true
 
-  (rec/proves? (assoc d :stray 1) rec/every)
+  (def stray (assoc d :stray 1))
+  (rec/proves? stray rec/every)
   ;; 0.3.0: true
   ;; 0.3.1: false
   ```
 
-  Remove the key before asking: `(rec/proves? (rec/clean d) rec/every)`, or `dissoc` the key.
+  Remove the key before asking: `(rec/proves? (rec/clean stray) rec/every)`, or `dissoc` the
+  key.
 
 ## 0.3.0 (2026-11-12)
 

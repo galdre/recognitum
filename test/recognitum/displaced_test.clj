@@ -117,7 +117,8 @@
             xs [[current-ballot current-draft x] [x current-ballot current-draft]]
             f [rec/check-all rec/recheck-all]]
       (reset! runs [])
-      (is (some? (error-of #(f xs rec/every))))
+      (is (= (if (rec/draft? x) :recognitum/displaced-constructor :recognitum/displaced)
+             (error-of #(f xs rec/every))))
       (is (= [] @runs)))
     (is (= #{} (rec/proven-checks current-ballot)))))
 
@@ -188,3 +189,50 @@
     (is (= :refused (sink decorated)) "a draft of a sealed value, decorated, with no check called")
     (is (= :stored (sink (rec/clean checked))))
     (is (= [{(k :amount) 50}] @db))))
+
+(deftest a-draft-of-a-displaced-value-proves-nothing-while-it-holds-a-key-the-current-definition-drops
+  (let [n (create-ns (gensym "recognitum.displaced-test.d"))
+        k (fn [s] (keyword (str n) (name s)))
+        define (fn [fields]
+                 (binding [*ns* n]
+                   (refer-clojure)
+                   (eval (list 'recognitum.core/defproven 'Pay fields
+                               'recognitum.core/checks '(amount [] (int? amount))))))]
+    (define '[amount memo])
+    (let [old (@(ns-resolve n 'map->Pay) {(k :amount) 5 (k :memo) "m"})
+          _ (define '[amount])
+          d (rec/draft old)]
+      (testing "premises: the draft holds the dropped key, every check passes on it, and its seal refuses it"
+        (is (= {(k :amount) 5 (k :memo) "m"} (into {} d)))
+        (is (true? (rec/check d rec/every)))
+        (is (= :recognitum/undeclared-keys (error-of #(rec/seal d)))))
+      (testing "while it holds the key, it proves nothing"
+        (is (false? (rec/proves? d rec/every)))
+        (is (false? (rec/proves? d (k :amount))))
+        (is (= #{} (rec/proven-concerns d))))
+      (testing "once the key is gone, by dissoc or by clean, it proves what it passed"
+        (doseq [e [(dissoc d (k :memo)) (rec/clean d)]]
+          (is (true? (rec/proves? e rec/every)))
+          (is (rec/sealed? (rec/seal e))))))))
+
+(deftest a-displaced-value-whose-name-names-no-definition-is-told-what-proves-it
+  (let [scratch (create-ns (gensym "recognitum.displaced-test.unmapped"))
+        define #(binding [*ns* scratch]
+                  (refer-clojure)
+                  (eval '(recognitum.core/defproven Gone [a] recognitum.core/checks (a [] (int? a)))))
+        k (keyword (str scratch) "a")]
+    (try
+      (define)
+      (let [v ((ns-resolve scratch 'map->Gone) {k 1})]
+        (define)
+        (ns-unmap scratch 'Gone)
+        (let [message (str scratch "/Gone was redefined: this value is of an earlier definition, so it is not"
+                           " sealed and refuses writes and its type's methods. Its name no longer names a"
+                           " definition of the type, so there is no current definition to prove it under."
+                           " Evaluate the type's definition again, then: (rec/seal (rec/draft v))")]
+          (is (= [:recognitum/displaced message] (refusal #(assoc v k 2))))
+          (is (= [:recognitum/displaced message] (refusal #(rec/seal v)))))
+        (testing "the advised steps prove it"
+          (define)
+          (is (rec/sealed? (rec/seal (rec/draft v))))))
+      (finally (remove-ns (ns-name scratch))))))

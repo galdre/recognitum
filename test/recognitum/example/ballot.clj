@@ -32,7 +32,8 @@
     "a spoiled ballot is not edited"
     (or (not (rec/extant? stored-spoiled)) (not stored-spoiled)))
 
-  (moves-only-where-allowed [perms/may-cast perms/stored-may-cast] ::perms/permission
+  ^::perms/permission
+  (moves-only-where-allowed [perms/may-cast perms/stored-may-cast]
     "a move needs the right to cast into both ballot boxes"
     true)
 
@@ -47,7 +48,8 @@
   (ballot-box-id [] ballot-box-id)
   rec/checks
   (label [] (non-blank? label))
-  (perms/may-cast [perms/box-exists] :override
+  ^:override
+  (perms/may-cast [perms/box-exists]
     "tallies also allow the ballot box's tellers"
     (let [box (rec/fetch db/ballot-boxes ballot-box-id)]
       (or (db/can-cast? counted-by box) (db/can-tally? counted-by box)))))

@@ -180,6 +180,13 @@ argument `overrides`, and each such function is an **override** of its source. T
 argument is the selection of checks to run, and
 `rec/every` selects every check.
 
+The overrides are a map, or nil. A check's read finds an override under the source as the
+check's body names it: under the function `listed` where the body reads
+`(rec/fetch-each listed skus)`, as `skus-listed` does, and under the var `#'listed` where it reads
+`(rec/fetch-each #'listed skus)`. An override that no read finds is
+ignored, so one map may serve several types.
+[reference/sources.md](../reference/sources.md#which-read-an-override-answers) states the rule.
+
 ### Rows that are not committed yet
 
 An upload adds new products and the orders for them, in one transaction. The catalogue does not
@@ -267,9 +274,9 @@ answered from a record of that day. The service is not called:
 
 ```clojure
 (defn valid-on-the-day
-  "What each of `refunds` answers under the grants and limits of an earlier day. `snapshot`
-  holds that day's `:grants`, a set of `[user action order-id]`, and `:limits`, a map from
-  user to cents."
+  "What each of `refunds` answers under the grants and limits of an earlier day. The second
+  argument holds that day's `:grants`, a set of `[user action order-id]`, and `:limits`, a
+  map from user to cents."
   [refunds {:keys [grants limits]}]
   (rec/probe-all Refund refunds rec/every
                  {allowed      (fn [ks] (zipmap ks (map #(contains? grants %) ks)))

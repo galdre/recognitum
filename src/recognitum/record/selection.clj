@@ -67,6 +67,21 @@
   [type sel]
   (and (not= select/every sel) (nothing? type sel)))
 
+(defn- show-source
+  "Source `src` as a caller writes it: the qualified name of the var that holds it where `src`
+  is the function of a top-level `defn` and that var still holds it, else as it prints."
+  [src]
+  (or (when (fn? src)
+        (let [cn (.getName (class src))
+              i (.indexOf cn "$")]
+          ;; a top-level defn compiles to the class ns$name; a nested fn's class has more parts
+          (when (and (pos? i) (neg? (.indexOf cn "$" (inc i))))
+            (let [s (symbol (clojure.lang.Compiler/demunge cn))
+                  v (some-> (find-ns (symbol (namespace s))) (.findInternedVar (symbol (name s))))]
+              (when (and v (.isBound ^clojure.lang.Var v) (identical? src @v))
+                (str s))))))
+      (pr-str src)))
+
 (defn- show-selection
   "`sel` as a caller writes it."
   [sel]
@@ -78,10 +93,19 @@
                 :every "rec/every"
                 :shape "rec/shape"
                 :pure "rec/pure"
+                :fetching (str "(rec/fetching " (show-source (:source sel)) ")")
                 :reading (str "(rec/reading " (:key sel) ")")
                 :except (str "(rec/except " (str/join " " (map show-selection (cons (:s sel) (:xs sel)))) ")")
                 :union (str "(rec/union" (apply str (map #(str " " (show-selection %)) (:xs sel))) ")")
                 (pr-str sel))))
+
+(defn- would-select
+  "A check that `sel`, a selection other than a concern, would select, in words."
+  [sel]
+  (case (when (map? sel) (::select/op sel))
+    :fetching (str "a check whose body reads " (show-source (:source sel)))
+    :reading (str "a check that reads the field " (:key sel))
+    "a check that it selects"))
 
 (defn selects-nothing-refusal
   "The refusal of a seal by `sel` of a value of the unsealed `type`, in which `sel` selects
@@ -89,18 +113,17 @@
   [type sel]
   (let [tname (:name type)
         t (name tname)
-        shown (show-selection sel)
         concern (cond (instance? recognitum.select.Concern sel) (:id sel)
                       (keyword? sel) (when (instance? recognitum.select.Concern (select/named sel)) sel))]
-    (ex-info (str tname " has no check that "
-                  (if concern
-                    (str "carries " concern)
-                    (str shown " selects, and no required field whose presence it asks"))
-                  ", so a seal by it would prove nothing. If a check of " t " should carry it, give that"
-                  " check its flag after its waits. If " t " has nothing to prove for it, give " t
-                  " a check that carries it and passes"
-                  (when concern
-                    (str ", as in (nothing-to-prove [] " concern " \"Why " t " has nothing to prove.\" true)")))
+    (ex-info (if concern
+               (str tname " has no check that carries " concern ", so a seal by it would prove nothing."
+                    " If a check of " t " should carry it, write it in that check's metadata, as in"
+                    " ^{:concerns #{" concern "}} (check [waits] body). If " t " has nothing to prove for"
+                    " it, give " t " a check that carries it and passes, as in ^{:concerns #{" concern
+                    "}} (nothing-to-prove [] \"Why " t " has nothing to prove.\" true)")
+               (str tname " has no check that " (show-selection sel) " selects, and no required field"
+                    " whose presence it asks, so a seal by it would prove nothing. If " t " should prove"
+                    " it, give " t " " (would-select sel)))
              {:error :recognitum/selects-nothing :type tname :selection sel})))
 
 (defn absent-of

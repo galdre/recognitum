@@ -23,7 +23,8 @@ definition makes with what `defrecord` makes.
   rec/checks
   (name  [] (string? name))
   (hours [] (nat-int? hours))
-  (named-in-full [] safety "the name has at least two characters" (< 1 (count name))))
+  ^{:concerns #{safety}}
+  (named-in-full [] "the name has at least two characters" (< 1 (count name))))
 
 (def plane (map->Plane {::name "Spirit" ::hours 12}))
 ```
@@ -109,9 +110,80 @@ of the `deftype`'s own fields, or it uses `reify`, whose methods close over the 
 
 ## A name that is taken
 
-A definition whose name already names a var or another class in the namespace is refused, and
-leaves nothing. Evaluating a definition again under the same name is not such a case: it
-redefines the type, as [redefinition.md](redefinition.md) describes.
+`rec/defproven` and `rec/defproven-in` refuse a type whose name already names a var or another
+class in the namespace, and the refused definition leaves nothing. Evaluating a definition
+again under the same name is not such a case: it redefines the type, as
+[redefinition.md](redefinition.md) describes.
+
+`rec/defchecks` refuses no name that is taken. It defines a var for the bundle and one for each
+check, and each replaces any var of its name, as a second `def` of the name would. Where a
+check's var replaces a var of the namespace, `rec/defchecks` prints a warning to `*err*` that
+names the bundle, the check, the clause's line and the var that is replaced. It prints none
+when the replaced var is the same bundle's check of that name, as when the same form is
+evaluated again, and none when the name is referred from another namespace, such as
+`clojure.core`, where Clojure prints its own warning. The bundle's var replaces a var of its
+name with no warning.
+
+A check named like a helper replaces the helper. The block prints the warning below it, which
+gives the clause's line within the block, and the call answers `nil`, since the var now holds
+the check:
+
+```clojure
+(defn sized [xs] (count xs))
+
+(rec/defchecks small [xs]
+  rec/checks
+  (sized [] (< (count xs) 3)))
+
+(sized [1 2 3])
+;; => nil
+```
+
+```text
+WARNING: air-fleet.plane/small, check sized, line 5: the check's var replaces #'air-fleet.plane/sized
+```
+
+A check named like its own bundle replaces the bundle's var, so the bundle can no longer be
+named, and every evaluation of the form warns. A type that binds the bundle by that name is
+refused, since the name now holds a check:
+
+```clojure
+(rec/defchecks fits [xs]
+  rec/checks
+  (fits [] (< (count xs) 3)))
+
+(:recognitum/kind fits)
+;; => :check
+
+(rec/defproven Crate [items]
+  fits
+  (xs [] items))
+;; ExceptionInfo: air-fleet.plane/Crate: fits is not a bundle, a protocol or an interface
+```
+
+```text
+WARNING: air-fleet.plane/fits, check fits, line 3: the check's var replaces the bundle's own var #'air-fleet.plane/fits
+```
+
+`rec/defcopy` refuses a new check name that would redefine a check or a bundle of the
+namespace, other than the copy's own check of that name, and a new check name that is the
+copy's own name. A new check's var replaces any other var of its name, and `rec/defcopy` warns
+when it does, as `rec/defchecks` warns, naming the copy and the new check. It prints none when
+the replaced var is the same copy's check of that name, as when the same form is evaluated
+again, and none for a name referred from another namespace, where Clojure prints its own:
+
+```clojure
+(def spare 1)
+
+(rec/defcopy roomy small {sized spare})
+
+(:bundle spare)
+;; => air-fleet.plane/roomy
+```
+
+```text
+WARNING: air-fleet.plane/roomy, check spare: the check's var replaces #'air-fleet.plane/spare
+```
 
 ## Compared with a record
 

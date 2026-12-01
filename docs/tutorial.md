@@ -275,10 +275,12 @@ explains `^:optional` and `rec/when-extant`, and step 10 explains `rec/fetch-eac
 
 Evaluating a definition again makes a new class, as evaluating a `defrecord` again does. The
 values that were made before belong to the earlier definition, and they are no longer proof of
-anything. They still read as maps. Unlike a write to a record of an earlier definition, a
-write to one throws, and so does `rec/check` or `rec/seal` of one. The message of the throw
-gives the way back: `(rec/seal (rec/draft v))` runs the checks of the new definition on the
-entries of such a value `v`, and returns a value of the new definition:
+anything. They still read as maps. A write to such a value throws, which a write to a record of
+an earlier definition does not, and `rec/check` or `rec/seal` of such a value throws too. The
+message of the throw gives the way back, which depends on the new definition. Where it is a
+`rec/defproven-in`, the message names `(rec/seal (map->T (into {} v)))`. Where it is also a
+`rec/defproven`, as here, `(rec/seal (rec/draft v))` runs the checks of the new definition on
+the entries of such a value `v`, and returns a value of the new definition:
 
 ```clojure
 (rec/sealed? job)

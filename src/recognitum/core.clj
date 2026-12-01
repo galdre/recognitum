@@ -4,14 +4,17 @@
   [[defproven]] defines a type from its fields and named checks. Its constructors run every
   check or throw, and every write to one of its values runs the checks that read a key the
   write changes, or throws. So a value of the type is **sealed**: holding one is holding proof
-  that the checks passed. [[sealed?]] is the whole test, and `instance?` gives the same answer
-  until the type is redefined. A **draft** is an unchecked map of a type, for values built in
-  steps; [[seal]] checks it and returns a sealed value.
+  that the checks passed. [[sealed?]] is true of a sealed value of any type, and after the type
+  is redefined `instance?` can be true of a value that is not sealed. So code that needs a
+  sealed `T` asks both: `(and (instance? T x) (sealed? x))`. A **draft** is an unchecked map of
+  a type, for values built in steps; [[seal]] checks it and returns a sealed value.
 
   [[defproven-in]] defines a type whose values are made and written without checks, and carry
-  in place the checks that passed on them: proof is asked with [[proves?]], never `instance?`.
-  A check that needs a held value's proof asks [[proves?]] too, since a [[defproven-in]] value
-  is an instance of its type's class without having passed its checks.
+  in place the checks that passed on them. Such a value is an instance of its type's class
+  without having passed its checks, so `instance?` proves nothing of it; and [[proves?]] does
+  not ask which type a value has. So code that needs a proven `T` asks both:
+  `(and (instance? T x) (proves? x sel))`, where `sel` selects the checks it needs. A check
+  that needs a held value's proof asks both too.
 
   The vocabulary:
 
@@ -114,7 +117,7 @@
     `(method [this args*] body*)`, as in `defrecord`. The method sections follow the checks
     sections. In a method body the fields are locals, nil where absent.
 
-  An own clause is `(name [waits] flags? \"doc\"? body...)`. It defines the check whose id is
+  An own clause is `(name [waits] \"doc\"? body...)`. It defines the check whose id is
   `::name`:
 
   - In the body the fields are locals. The check passes when the body returns exactly `true`;
@@ -129,20 +132,23 @@
     check by its bare name; a bundle's check, or every check of a bundle, by the qualified
     var, `bundle-ns/check` or `bundle-ns/bundle`, even where the bundle is defined in this
     namespace.
-  - `flags` holds the concerns the check carries, and `:override` where the clause replaces a
-    check. A concern is written as the symbol of the var [[defconcern]] defined, or as the
-    concern's id. A clause named `bundle-ns/check` whose flags hold `:override` replaces that
-    check of a bound bundle. The flags go right after the waits, before the docstring, and
-    several go in one set: `(c [waits] #{concern ::other} \"doc\" body)`. A flag written
-    later in the clause, before the body's last form, is refused.
+  - The check's concerns and `:override` are metadata on the clause or on its name.
+    `^{:concerns #{concern ::other}}` gives it each concern of the collection, written as the
+    symbol of the var [[defconcern]] defined or as the concern's id; `^::concern`, a concern's
+    id as a key, gives it that concern. `^:override` on a clause named `bundle-ns/check`
+    replaces that check of a bound bundle. The concerns are written in one place, the clause
+    or its name: a concern written on each is refused, whatever the spellings, as is a key
+    written on both, and so are these keys written on the waits, on `rec/checks`, on a
+    binding's bundle var or on an input clause.
 
   A write to a sealed value (`assoc`, `dissoc`, `conj`, `merge`, `into`) runs the checks that
   read a key the write changes, and returns a new value or throws. A constructor or a write
   that fails throws ex-info: `:error` is `:recognitum/undeclared-keys` for a key the type does
   not declare, or `:recognitum/check-failed` where a check fails or a required field is absent. A
-  definition that is refused throws ex-info whose `:error` is `:recognitum/refused`, and
-  defines nothing. Evaluating the form again redefines `T`, and the values of the earlier
-  definition are no longer sealed.
+  definition that is refused defines nothing. The refusal is an ex-info whose `:error` is
+  `:recognitum/refused`; where the form is refused as it expands, the refusal is the cause of
+  the compiler's exception. Evaluating the form again redefines `T`, and the values of the
+  earlier definition are no longer sealed.
 
   `docs/reference/defproven.md` states the rest: every refusal, the rules of a check body, of a
   bundle's binding and of the method sections, and what a failed definition leaves.
@@ -203,6 +209,10 @@
   A clause's name is a plain symbol, its waits name only checks of this bundle, by their bare
   names, and no clause takes `:override`. Each check's id is a keyword in this namespace.
 
+  A check's var replaces any var of its name, the bundle's own included. Where it replaces a
+  var of this namespace other than the same bundle's check of that name, the form prints a
+  warning to `*err*`; for a name referred from another namespace, Clojure prints its own.
+
   A type binds the bundle with one clause per input, as [[defproven]] describes. Every input
   may be absent in such a type: a read of an absent input fails the check with the failure
   data `{:absent :input}`, where `:input` is the input's name as a keyword."
@@ -217,7 +227,12 @@
   check of the bundle to its new name, which names every check exactly once. The copy's var has
   the docstring `doc-string` if one is given, and each renamed check gets a var, as under
   [[defchecks]]. The copy's ids are keywords in this namespace; its checks keep their concerns
-  and their docstrings."
+  and their docstrings.
+
+  Refuses a new name that is the copy's own name, or that names a check or a bundle of this
+  namespace other than this copy's check of that name. Where a new check's var replaces any
+  other var of this namespace, the form prints a warning to `*err*`; for a name referred from
+  another namespace, Clojure prints its own."
   {:arglists '([new-name doc-string? bundle names])
    :style/indent :defn}
   [new-name & args]
@@ -233,16 +248,19 @@
 
 (defmacro defconcern
   "Defines the concern `name`, a var with the docstring `doc`. A concern marks checks so that
-  a selection can select them together. A check carries the concern where its clause has
-  `name` or the concern's id among its flags, right after its waits, as [[defproven]]
-  describes: `(c [waits] name body)`. The concern, which is the var's value, and its id are
+  a selection can select them together. A check carries the concern where the metadata of its
+  clause or of its name names it, as [[defproven]] describes: `^{:concerns #{name}} (c [waits]
+  body)`, or `^::name (c [waits] body)`. The concern, which is the var's value, and its id are
   each a selection of the checks that carry it.
 
   The id is `::name` in this namespace. In a namespace that refers the concern, `::name` is
-  no concern's id, and a clause that writes it as a flag or as a check's whole body is
-  refused; that namespace writes `name` or the id in full."
+  no concern's id, and a clause that writes it is refused; that namespace writes `name` or the
+  id in full. A concern, a check and a field of one namespace do not share a name: the
+  definition is refused where the concern's id is that of a field or a check of a current type
+  of any namespace, a check of a bundle that the type binds included."
   {:style/indent 1}
   [name doc]
+  (define/refuse-concern-name! name)
   (bundles/defconcern name doc))
 
 ;;; ------------------------------------------------------------------ check bodies
@@ -365,9 +383,6 @@
   passed; a sealed value is returned as it is. A failed seal leaves `d` remembering
   the checks that passed, so the next seal runs only the rest.
 
-  With `sel`, a sealed value reads `sel` as [[proves?]] does, and throws as [[proves?]] does
-  where `sel` is no selection or holds an unknown name.
-
   A seal that fails throws ex-info whose data holds the type's name under `:type` and, under
   `:error`:
 
@@ -378,24 +393,29 @@
     fields `d` lacks where it lacks any. The seal runs its checks whatever is absent, so one
     failure names both; `:failed` is empty where only fields are absent.
 
-  With `sel`: a draft seals against every check, so `sel` is [[every]] or the seal throws
-  ex-info whose `:error` is `:recognitum/draft-selection`, running nothing. A value of a
+  With `sel`: given a sealed value, the seal reads `sel` as [[proves?]] does, throws as
+  [[proves?]] does where `sel` is no selection or holds an unknown name, and returns the value.
+  A draft seals against every check, so `sel` is [[every]] or the seal throws ex-info whose
+  `:error` is `:recognitum/draft-selection`, running nothing. A value of a
   [[defproven-in]] type runs the checks `sel` selects, what they wait on and the shape check of
   each field it must or does hold, less what it passed, and is returned itself, remembering
   what passed; or the seal throws as above. Where `sel` is not [[every]] and selects nothing in
   the value's type (see [[selects-nothing?]]), the seal throws ex-info whose `:error` is
   `:recognitum/selects-nothing` before any check runs, the shape checks included, whatever the
   value holds or has passed: such a seal would prove nothing. A type with nothing to prove for
-  a concern says so with a check that carries the concern and passes. After a seal that
-  returns, `(proves? v sel)` is true. Without `sel`, it is sealed against [[every]], which is
-  never refused for selecting nothing.
+  a concern says so with a check that carries the concern and passes. [[proves?]] by `sel` is
+  true of the value that a seal returns. Without `sel`, a value of a [[defproven-in]] type is
+  sealed against [[every]], which is never refused for selecting nothing.
 
   Before any check runs, the seal also throws ex-info whose `:error` is
   `:recognitum/displaced-constructor` given a draft of a displaced definition, one that a later
   definition of its type replaced; `:recognitum/displaced` given a value of a displaced
   definition, with the message a write to that value gives, which names the type and the way
   to a value of the current definition, `(rec/seal (rec/draft v))` for a value of a
-  [[defproven]] type and `(ns/map->T (into {} v))` for a value of a [[defproven-in]] type;
+  [[defproven]] type, `(rec/seal (ns/map->T (into {} v)))` where that type was defined again
+  with [[defproven-in]], and `(ns/map->T (into {} v))` for a value of a [[defproven-in]] type;
+  where the type's name no longer names a definition of the type, the message says to
+  evaluate the definition again first;
   `:recognitum/not-a-value` given a type's class; and `:recognitum/not-a-draft` given anything
   else."
   ([d]
@@ -414,7 +434,7 @@
   Returns true, or a report: `{:failed {id {:data :doc :blocked}} :blocked #{id}}`. Under a
   failed check, `:data` is its failure data, `:doc` its docstring where it has one, and
   `:blocked` the checks its failure kept from running. `:pulled-back` explains each failed
-  check that an [[except]] removed and a wait ran anyway.
+  or blocked check that an [[except]] removed and that a check of the run waits on.
 
   A selection asks the presence of a required field where it selects the field's presence check
   or a check that waits on that presence check, directly or through other checks; every check
@@ -496,9 +516,11 @@
   Where a draft does not seal, throws one ex-info whose data holds `:error`
   `:recognitum/drafts-failed`; `:failures`, a map from the path of each draft that failed to
   the ex-data [[seal]] would have thrown for it; and `:drafts`, `shape` as walked with every
-  draft in place, ready to mend at those paths and seal again. A path is what `get-in` takes,
-  with an index for a list, a queue or a sequence and a set's member for a set; a draft in key
-  position ends its path with `:recognitum.core/key` after the key. A check body that throws
+  draft in place, ready to mend at those paths and seal again. A path holds a key for a map,
+  an index for a list, a queue or a sequence, and a set's member for a set; a draft in key
+  position ends its path with `:recognitum.core/key` after the key. `get-in` follows a path
+  into `:drafts`, except through a list, which stays a list there, and except to a draft in
+  key position. A check body that throws
   makes `seal-all` throw it.
 
   The walk enters a [[defproven-in]] value's fields as a draft's, sealing what they hold first.
@@ -552,10 +574,12 @@
   no concern and no bundle check, a check id of another type included, and
   `:recognitum/not-a-selection` where `sel` is no selection. Then it is true for the sealed
   value, also where `sel` is a concern no check of its type carries, or a bundle the type does
-  not bind. For the draft it is false while the draft holds a key its type does not declare,
-  else a matter of what it holds and remembers. For the value of a [[defproven-in]] type it is
-  a matter of what it remembers, and false where `sel` is not [[every]] and selects nothing in
-  its type (see [[selects-nothing?]]), whatever it has passed, as [[seal]] by `sel` refuses it.
+  not bind. For the draft, and for the value of a [[defproven-in]] type, it is false where `sel`
+  is not [[every]] and selects nothing in the type (see [[selects-nothing?]]), whatever the
+  draft or the value holds and remembers, as [[seal]] of the value by `sel` refuses it.
+  Otherwise, for the draft, it is false while the draft holds a key its type does not declare,
+  else a matter of what the draft holds and remembers; for the value, it is a matter of what
+  the value remembers.
 
   False, with `sel` unread, for a value or a draft of a displaced definition, one that a later
   definition of its type replaced, for a type's class, and for anything of no type."
@@ -578,15 +602,24 @@
   field, so, without overrides and where [[defproven]] defined `T`, the answer is true exactly
   when [[seal]] of a draft holding the map would seal.
 
-  `overrides` maps a source to a function of the source's shape, keys in and a map from each
-  key to its answer out. For this call only, every read of the source in the checks the call
-  runs calls that function, and the source is not called. Any other run, on this thread or
-  another, reads the source itself. No draft is made and nothing is remembered, so no value
-  proves a check that passed under an override.
+  `overrides` is a map, or nil. It maps a source to a function of the source's shape, keys in
+  and a map from each key to its answer out. A read in a check body finds the entry whose key
+  is equal to the value of the read's source expression when the read runs:
+  `(rec/fetch db/on-file k)` finds the entry under the function that `db/on-file` holds then,
+  and `(rec/fetch #'db/on-file k)` the entry under the var `#'db/on-file`. A function is equal
+  only to itself, so an entry under the function does not answer a read of the var, and an
+  entry under a function that the var held before it was given a new one answers no read. For
+  this call only, a read that finds an entry calls that entry's function, and the source is
+  not called. An entry that no read finds is ignored, so one map may hold overrides for
+  sources that `T` does not read. Any other run, on this thread or another, reads the source
+  itself. No draft is made and nothing is remembered, so no value proves a check that passed
+  under an override.
 
   Throws ex-info whose `:error` is `:recognitum/not-a-type` where `T` is not a type's class,
-  `:recognitum/displaced-constructor` where `T` is the class of a displaced definition, or
-  `:recognitum/not-a-map` where one of `field-maps` is not a map."
+  `:recognitum/displaced-constructor` where `T` is the class of a displaced definition,
+  `:recognitum/not-a-map` where one of `field-maps` is not a map, or where `overrides` is
+  neither a map nor nil, and, as [[check]] does, `:recognitum/unknown-name` or
+  `:recognitum/not-a-selection` for `sel`. Each of these throws before any check runs."
   ([T field-maps] (probe/probe-all T field-maps every nil))
   ([T field-maps sel] (probe/probe-all T field-maps sel nil))
   ([T field-maps sel overrides] (probe/probe-all T field-maps sel overrides)))
@@ -597,7 +630,7 @@
   [[probe-all]] does.
 
       (rec/probe Heist fields)
-      (rec/probe Heist fields rec/every {db/on-file (fn [ks] (zipmap ks (repeat true)))})"
+      (rec/probe Heist fields rec/every {house/vetted (fn [names] (zipmap names (repeat true)))})"
   ([T fields] (probe/probe T fields every nil))
   ([T fields sel] (probe/probe T fields sel nil))
   ([T fields sel overrides] (probe/probe T fields sel overrides)))
@@ -631,8 +664,8 @@
   and `(reading k)` where no check reads `k` and `k` is not a required field, select nothing;
   [[every]] selects nothing only in a type with no check and no required field. [[seal]] of a
   [[defproven-in]] value by such a selection other than [[every]] throws, and [[proves?]] by
-  it is false. Runs nothing; throws where `sel` names a check the type lacks, as
-  [[checks-of]] does."
+  it is false for that value and for a draft. Runs nothing; throws where `sel` names a check
+  the type lacks, as [[checks-of]] does."
   [sel x]
   (values/selects-nothing? sel x))
 

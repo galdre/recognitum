@@ -23,7 +23,7 @@ and may select none.
 | `(rec/except s x ...)` | What `s` selects, less what each later argument selects. |
 | A context: a var that `rec/defcontext` defined | What the selection it holds selects. |
 
-A **concern** is a mark that `rec/defconcern` defines and that a check carries as a flag. A
+A **concern** is a mark that `rec/defconcern` defines and that a check carries in its metadata. A
 **bundle** is a group of checks over named inputs that `rec/defchecks` defines and a type binds.
 A **source** is a function that check bodies read with `rec/fetch`.
 
@@ -46,7 +46,8 @@ A **source** is a function that check bodies read with `rec/fetch`.
   (patient [] (string? patient))
   (doctor  [] (string? doctor))
   (fee     [] (nat-int? fee))
-  (fee-is-fair [] billing "the fee is at most 500" (rec/when-extant fee (<= fee 500)))
+  ^{:concerns #{billing}}
+  (fee-is-fair [] "the fee is at most 500" (rec/when-extant fee (<= fee 500)))
   (seen-by-another [clinic.visit/not-blank] "the doctor is not the patient" (not= patient doctor)))
 
 (rec/checks-of ::fee-is-fair Visit)
@@ -126,10 +127,11 @@ call is given:
 | `rec/check`, `rec/recheck`, `rec/check-all`, `rec/recheck-all`, `rec/probe`, `rec/probe-all` | Runs nothing and answers `true`. A probe of a map that holds a key the type does not declare answers a report instead, with that key under `:undeclared`. |
 | `(rec/seal v sel)` of a value of a `rec/defproven-in` type | Throws, before any check runs, an `ex-info` whose `:error` is `:recognitum/selects-nothing`: the seal would prove nothing. |
 | `(rec/seal-all shape sel)` | Fails, and lists each such value of a `rec/defproven-in` type at its path, with that `:error`. |
-| `(rec/proves? v sel)` of a value of a `rec/defproven-in` type | False, whatever the value has passed. |
+| `(rec/proves? x sel)` of a draft, or of a value of a `rec/defproven-in` type | False, whatever the draft or the value holds and has passed. |
 
 `rec/every` is the exception: a seal by `rec/every`, or with no selection, is never refused for
-selecting nothing, even in a type with no check. A sealed value is not refused either:
+selecting nothing, even in a type with no check, and `rec/proves?` by `rec/every` is not made
+false for selecting nothing. A sealed value is not refused either:
 `(rec/proves? v sel)` is true of a sealed value `v` by a selection that selects nothing in its
 type, and `(rec/seal v sel)` returns `v`.
 
@@ -138,6 +140,15 @@ type, and `(rec/seal v sel)` returns `v`.
 ;; => true
 (rec/check (rec/draft Visit) research)
 ;; => true
+
+(def checked-visit (into (rec/draft Visit) {::patient "Ada" ::doctor "Grace"}))
+
+(rec/check checked-visit rec/every)
+;; => true
+(rec/proves? checked-visit rec/every)
+;; => true
+(rec/proves? checked-visit research)
+;; => false
 
 (rec/defproven-in Referral [patient]
   rec/checks
@@ -177,7 +188,7 @@ Where `rec/proves?` does not throw, its answer depends on what `x` is:
 | `x` | `(rec/proves? x sel)` |
 |---|---|
 | A sealed value | True for every selection. |
-| A draft | False while the draft lacks a required field, and while it holds a key that its type does not declare. Otherwise, whether the draft remembers as passing the checks that `sel` selects, the checks that those wait on, and the shape check of each field that it holds. |
+| A draft | False while the draft lacks a required field, while it holds a key that its type does not declare, and where `sel` is not `rec/every` and selects nothing in the type. Otherwise, whether the draft remembers as passing the checks that `sel` selects, the checks that those wait on, and the shape check of each field that it holds. |
 | A value of a `rec/defproven-in` type | False while the value lacks a required field, and where `sel` is not `rec/every` and selects nothing in the type. Otherwise, whether the value remembers those same checks as passing. |
 | A value or a draft of a displaced definition, which is a definition of a type that a later definition replaced | False. `sel` is not read, so nothing throws. |
 | A type's class, a plain map, or anything else | False. `sel` is not read, so nothing throws. |
@@ -201,10 +212,12 @@ Where `rec/proves?` does not throw, its answer depends on what `x` is:
 
 ### `rec/proves?` does not ask which type a value has
 
-A selection belongs to no type, so a true answer from `(rec/proves? x sel)` says that `x`
-proves `sel` in the type of `x`, whatever type that is. It does not say that `x` is an instance of the type:
-a draft that remembers the checks answers true. Above, `visit` proves `research`, which no
-check of `Visit` carries. In the same way, a sealed value of any type proves `billing`:
+A selection belongs to no type, so a true answer from `(rec/proves? x sel)` says that `x` proves
+`sel` in the type of `x`, whatever type that is. It does not say that `x` is of the type that
+the caller expects. Nor does it say that `x` is an instance of a type's class: a draft is an
+instance of none, and a draft that remembers the checks answers true. Above, `visit` proves
+`research`, which no check of `Visit` carries. In the same way, a sealed value of any type
+proves `billing`:
 
 ```clojure
 (rec/proves? (map->Note {::text "rest"}) billing)
@@ -220,8 +233,8 @@ So a function that needs an instance of one type asks `(instance? T x)` as well 
 
 A run by a selection runs each selected check and each check that a selected check waits on,
 directly or through other checks. A check that a selected check waits on runs even where
-`rec/except` removed it from the selection. Where such a check fails, the report explains under
-`:pulled-back` which check waited on it. `rec/checks-of` lists only
+`rec/except` removed it from the selection. Where such a check fails or is blocked, the report
+explains under `:pulled-back` which check waited on it. `rec/checks-of` lists only
 the checks that the selection itself selects.
 
 ```clojure

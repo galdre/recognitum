@@ -8,20 +8,19 @@
    [clojure.string :as str]
    [recognitum.body :as body :refer [fail!]]
    [recognitum.define.bundles :refer [input-key]]
-   [recognitum.define.clauses :refer [checks-marker? kind-of parse-clause refuse-duplicates! resolve-var
-                                      sourced-reads topo-check! words]]
+   [recognitum.define.clauses :refer [checks-marker? kind-of parse-clause place-meta! refuse-duplicates!
+                                      resolve-var sourced-reads topo-check! words]]
    [recognitum.define.methods :refer [head-refusal]]
    [recognitum.record :as record]))
 
 (defn- binding-gate
   "The `:when-extant` field of a bundle binding, or nil: the field that `^{:when-extant field}`
   names on the binding's head, `marker`. While that field is absent, the binding's checks pass
-  without running. Refuses any other metadata key, and a field that is not an optional field
-  of the type."
+  without running. Refuses a field that is not an optional field of the type, and a check's
+  concerns or `:override` written on the head. Ignores every other key."
   [ctx marker fsyms optional]
-  (let [mm (dissoc (meta marker) :line :column :end-line :end-column :file)]
-    (when-let [bad (seq (remove #{:when-extant} (keys mm)))]
-      (fail! ctx (str "unknown flag ^" (first bad) " on the binding of " marker ". Flags: ^{:when-extant field}")))
+  (let [mm (meta marker)]
+    (place-meta! ctx (str "the binding of " marker) marker)
     (when (contains? mm :when-extant)
       (let [f (:when-extant mm)
             head (str "^{:when-extant " (pr-str f) "} on " marker ": ")]
@@ -131,7 +130,7 @@
                    r)
                  override? (fail! cctx (str ":override needs a qualified bundle check, got " name))
                  (qualified-symbol? name)
-                 (fail! cctx (str name " is qualified: write :override after its waits to replace that bundle check"))
+                 (fail! cctx (str name " is qualified: write ^:override on the clause to replace that bundle check"))
                  :else nil)
         wait-ids (own-wait-ids cctx own-names key-of tname bound name waits)
         {:keys [form reads sources fetches?]} (body/analyze (assoc cctx :clause (str "check " name)) body)

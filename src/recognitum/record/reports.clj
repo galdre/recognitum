@@ -15,19 +15,25 @@
       (if (= more acc) acc (recur more)))))
 
 (defn pulled-back
-  "A map from each check of `ids` that an `except` in `sel` removed, but that ran because a
-  check of `to-run` waits on it, to `{:waited-on-by ws :hint h}`: `ws`, the checks of `to-run`
-  that wait on it, and `h`, a message that says why it ran."
-  [type sel picked to-run ids]
+  "A map from each check of `ids` that an `except` in `sel` removed, but that was part of the
+  run because a check of `to-run` waits on it, to `{:waited-on-by ws :hint h}`: `ws`, the
+  checks of `to-run` that wait on it, and `h`, a message that says why it was part of the run
+  and, where it is in `blocked`, that it did not run."
+  [type sel picked to-run blocked ids]
   (let [ex (select/excepted type sel)]
     (into {} (for [id ids
                    :when (and (contains? ex id) (not (contains? picked id)))
                    :let [ws (set (for [w to-run :when (contains? (get-in type [:by-id w :waits]) id)] w))
-                         names (str/join ", " (sort ws))]]
+                         names (str/join ", " (sort ws))
+                         wait (if (next ws) " wait" " waits")]]
                [id {:waited-on-by ws
-                    :hint (str id " ran although an except removed it, because " names
-                               (if (next ws) " wait" " waits") " on it, and a check runs whenever a"
-                               " check that waits on it runs. To leave it out, also remove " names ".")}]))))
+                    :hint (if (contains? blocked id)
+                            (str id " was part of the run although an except removed it, because " names wait
+                                 " on it. It did not run, because a check that it waits on, directly or through"
+                                 " other checks, failed. To leave it out, also remove " names ".")
+                            (str id " ran although an except removed it, because " names wait " on it, and a"
+                                 " check runs whenever a check that waits on it runs. To leave it out, also"
+                                 " remove " names "."))}]))))
 
 (defn report
   "The report of a run: nil where nothing failed or was blocked, else `{:failed :blocked}`, each
@@ -64,11 +70,19 @@
 
 (defn displaced-refusal
   "The refusal of a write to `v`, or of a method called with it, where `v` is a value of the type
-  named `tname` and a later definition has displaced the one `v` belongs to."
-  [tname v]
+  named `tname` and a later definition has displaced the one `v` belongs to. `now` says what
+  the current definition of `tname` is: `:sealed`, `:unsealed`, which has no drafts, or
+  `:none`, where the name no longer names a definition of the type."
+  [tname v now]
   (ex-info (str tname " was redefined: this value is of an earlier definition, so it is not"
-                " sealed and refuses writes and its type's methods. To prove it under the current"
-                " definition: (rec/seal (rec/draft v))")
+                " sealed and refuses writes and its type's methods. "
+                (case now
+                  :none (str "Its name no longer names a definition of the type, so there is no current"
+                             " definition to prove it under. Evaluate the type's definition again, then:"
+                             " (rec/seal (rec/draft v))")
+                  :unsealed (str "To prove it under the current definition: (rec/seal (" (namespace tname)
+                                 "/map->" (name tname) " (into {} v)))")
+                  "To prove it under the current definition: (rec/seal (rec/draft v))"))
            {:error :recognitum/displaced :type tname :value v}))
 
 (defn displaced-unsealed
@@ -172,7 +186,7 @@
   report even where nothing failed."
   ([type result sel picked to-run] (answer type result sel picked to-run nil))
   ([type result sel picked to-run absent]
-   (let [r (report type result #(pulled-back type sel picked to-run %))]
+   (let [r (report type result #(pulled-back type sel picked to-run (:blocked result) %))]
      (cond absent (assoc (or r engine-passed) :missing absent)
            r      r
            :else  true))))

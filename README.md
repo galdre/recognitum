@@ -7,7 +7,7 @@ Types whose values carry proof that their checks passed.
 The library has no Maven or Clojars coordinate. Add it to `deps.edn` as a git dependency:
 
 ```text
-{:deps {io.github.galdre/recognitum {:git/tag "v0.3.4"}}}
+{:deps {io.github.galdre/recognitum {:git/tag "v0.4.0"}}}
 ```
 
 A git dependency also needs the sha of its commit. Run `clojure -X:deps git-resolve-tags` once:
@@ -112,8 +112,9 @@ result: [docs/reference/writes.md](docs/reference/writes.md) states which calls 
   check again when the source's answer changes, and the value stays sealed.
 - **It does not make a function ask for proof.** The library proves a value. It does not know
   which functions need proof. A function that needs a proven `Heist` asks two questions of
-  what it is handed, `(instance? Heist x)` and `(rec/sealed? x)`: `rec/sealed?` alone is true
-  of a value of any type that `rec/defproven` defined.
+  what it is handed, `(instance? Heist x)` and `(rec/sealed? x)`. Each is needed: `rec/sealed?`
+  alone is true of a value of any type that `rec/defproven` defined, and `instance?` alone can
+  be true of a value made before `Heist` was defined again, which proves nothing.
 - **It does not change data.** A sealed value holds the entries that it was given. The library fills
   in no default and converts nothing.
 - **It is not impossible to defeat.** The guarantee is against mistakes, and defeating it is

@@ -136,9 +136,8 @@ first with `rec/probe-all`. A loop over `map->Refund` calls each source once for
 ## A read that waits for another check
 
 `within-limit` names `may-refund` in its wait vector, so it runs only after `may-refund` has
-passed. A refund whose actor has no grant is never asked about its limit: above,
-`refund-limit` was called for two users, and eli's refund of order 41 added no key. Here the
-only refund fails `may-refund`, and `refund-limit` is not called at all:
+passed. A refund whose actor has no grant is never asked about its limit. Here the only refund
+fails `may-refund`, and `refund-limit` is not called at all:
 
 ```clojure
 (calls-by #(rec/probe Refund {::actor "eli" ::order-id 41 ::amount 900}))
@@ -218,7 +217,8 @@ is not caught.
 A body may catch the failure of its own read, to pass or to fail with data of its own. What
 the body catches is an `ex-info` that the library made. Its data has one key,
 `:recognitum.checks/fetch-failed`, which holds the source, and its cause is the exception that
-the source threw. Its data has no `:error` key.
+the source threw. Its data has no `:error` key. Under an override of `rec/probe`, the key holds
+an object that prints as the source and calls the override, and is not equal to the source.
 
 ```clojure
 (rec/defproven Reservation [sku]

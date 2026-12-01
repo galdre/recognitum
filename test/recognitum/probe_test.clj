@@ -31,7 +31,8 @@
 
 (rec/defproven Shaped [u]
   rec/checks
-  (u [] shapes (int? u)))
+  ^{:concerns #{shapes}}
+  (u [] (int? u)))
 
 (rec/defproven Item [a b ^:optional c]
   rec/checks
@@ -106,7 +107,7 @@
     (is (= #{::a} (:missing (rec/check (of Item {}) (rec/fetching on-file))))))
   (testing "a concern holding a shape check asks its field's presence"
     (is (= #{::u} (:missing (rec/check (of Shaped {}) shapes)))))
-  (testing "a name in an except removes no presence, whether a keyword, a concern or a check's var"
+  (testing "a name in an except removes no presence, whether a check's keyword, a concern or a concern's keyword"
     (doseq [nm [::u shapes :recognitum.probe-test/shapes]]
       (is (= #{::u} (:missing (rec/check (of Shaped {}) (rec/except rec/shape nm)))) (pr-str nm)))))
 
@@ -118,9 +119,12 @@
 
 (rec/defproven Tee [a b ^:optional c]
   rec/checks
-  (a [] tee-shape (int? a))
-  (b [] tee-shape (int? b))
-  (c [] tee-shape (int? c))
+  ^{:concerns #{tee-shape}}
+  (a [] (int? a))
+  ^{:concerns #{tee-shape}}
+  (b [] (int? b))
+  ^{:concerns #{tee-shape}}
+  (c [] (int? c))
   (b-not-below-a [a b] (>= b a))
   (a-small [a] (< a 5)))
 
@@ -145,12 +149,19 @@
               (rec/except ::tee-shape ::a) #{::b}]
              ["reading b less a name: b's shape check and presence check are left"
               (rec/except (rec/reading ::b) ::b-not-below-a) #{::b}]
-             ["a nested except takes away what it selects"
+             ["a nested except: the check it takes out of its minuend stays, and waits on b's presence"
               (rec/except rec/every (rec/except (rec/reading ::b) ::b-not-below-a)) #{::a ::b}]
              ["every less shape: what is left waits on the presence checks of what it reads"
               (rec/except rec/every rec/shape) #{::a ::b}]]]
       (testing label
         (is (= (each want) (missing-by-each-run Tee {} sel)))))
+    (testing "a nested except takes away only what its own subtrahend names"
+      (is (= #{::a ::c ::b-not-below-a ::a-small}
+             (rec/checks-of (rec/except rec/every (rec/except (rec/reading ::b) ::b-not-below-a)) Tee))
+          "the outer except removes b's checks and leaves the one the nested except took out of its minuend")
+      (is (= #{::a ::c ::a-small}
+             (rec/checks-of (rec/except rec/every (rec/reading ::b)) Tee))
+          "without the nested except it removes every check that reads b"))
     (testing "every less shape leaves no presence check where no other check reads a field"
       (is (= (each #{}) (missing-by-each-run Note {} (rec/except rec/every rec/shape))))
       (is (true? (rec/check (of Note {}) (rec/except rec/every rec/shape)))))
@@ -354,10 +365,10 @@
       "an undeclared key makes a report, and the checks still run")
   (is (= #{::b} (:missing (rec/probe Item {::a 0}))))
   (is (= #{::known} (set (keys (:failed (rec/probe Item {::a 1 ::b 1}))))))
-  (testing "a selection other than every reports no absent field"
+  (testing "a selection that selects no presence check reports no absent field: a check's keyword, or nothing"
     (is (true? (rec/probe Item {::a 0} ::a)))
     (is (true? (rec/probe Item {} (rec/union)))))
-  (testing "with every, true exactly where a seal seals"
+  (testing "with every, a probe answers as check answers of a draft holding the same entries"
     (doseq [m [{::a 0 ::b 1} {::a 1 ::b 1} {::a 0} {} {::a :x ::b 1}]]
       (is (= (rec/probe Item m)
              (rec/check (of Item m) rec/every))))))
@@ -426,6 +437,26 @@
     (is (= [[1]] @calls) "the next probe reads the source")
     (testing "an empty map overrides nothing"
       (is (= (rec/probe Item {::a 1 ::b 1}) (rec/probe Item {::a 1 ::b 1} rec/every {}))))))
+
+(defn stock
+  "A source: every key is in stock."
+  [ks]
+  (zipmap ks (repeat true)))
+
+(rec/defproven Stocked [a]
+  rec/checks
+  (a [] (int? a))
+  (listed [a] (true? (rec/fetch on-file a)))
+  (in-stock [a] (true? (rec/fetch stock a))))
+
+(deftest a-failed-read-under-an-override-names-the-source-test
+  (let [down (fn [_] (throw (ex-info "down" {})))
+        r (rec/probe Stocked {::a 1} rec/every {on-file down stock down})]
+    (is (= {::listed on-file ::in-stock stock} (update-vals (:failed r) (comp :fetch-failed :data))))
+    (is (= "down" (ex-message (get-in r [:failed ::listed :data :cause]))))
+    (testing "as a failed read of the source names it without an override"
+      (with-redefs [on-file down]
+        (is (= on-file (get-in (rec/probe Stocked {::a 1}) [:failed ::listed :data :fetch-failed])))))))
 
 (rec/defchecks filed [k]
   rec/checks
@@ -557,6 +588,105 @@
              (try (rec/probe old {::a 1}) nil (catch clojure.lang.ExceptionInfo e (ex-message e)))))
       (is (true? (rec/probe (ns-resolve 'recognitum.probe-test 'Gone) {::a 1}))))))
 
+(deftest a-probe-reads-a-value-of-a-displaced-definition-as-its-map
+  (let [probe-ns (the-ns 'recognitum.probe-test)
+        define (fn [check]
+                 (binding [*ns* probe-ns]
+                   (eval (list 'recognitum.core/defproven 'Moved '[a] 'recognitum.core/checks (list 'a [] check)))))
+        _ (define '(some? a))
+        held @(ns-resolve probe-ns 'map->Moved)
+        stale-int (held {::a 1})
+        stale-str (held {::a "x"})
+        _ (define '(int? a))
+        current (ns-resolve probe-ns 'Moved)]
+    (is (false? (rec/sealed? stale-int)) "premise: the value is of the displaced definition")
+    (is (true? (rec/probe current stale-int)))
+    (is (= {:failed {::a {:data false :blocked #{}}} :blocked #{}} (rec/probe current stale-str))
+        "the current definition's checks judge the value's entries")
+    (is (= [true {:failed {::a {:data false :blocked #{}}} :blocked #{}}] (rec/probe-all current [stale-int stale-str])))))
+
+(def ^:private filed-runs
+  "The checks of Filed that ran, one entry per run."
+  (atom []))
+
+(rec/defproven Filed [a]
+  rec/checks
+  (a [] (swap! filed-runs conj ::a) (int? a))
+  (by-fn [a] (true? (rec/fetch on-file a)))
+  (by-var [a] (true? (rec/fetch #'on-file a))))
+
+(defn- probe-calls
+  "`[answer source-calls]`: what `(f)` answers, failed checks only, and the keys the source was
+  asked."
+  [f]
+  (reset! calls [])
+  (let [r (f)]
+    [(if (true? r) r (set (keys (:failed r)))) @calls]))
+
+(deftest an-override-is-found-by-the-value-of-the-read-s-source-expression-test
+  (let [n (atom 0)
+        flip (fn [ks] (swap! n inc) (zipmap ks (map #(not (contains? #{0 7} %)) ks)))]
+    (testing "without overrides, both reads ask the source"
+      (is (= [#{::by-fn ::by-var} [[1] [1]]] (probe-calls #(rec/probe Filed {::a 1})))))
+    (testing "an entry under the function answers the read of the function, not the read of the var"
+      (is (= [#{::by-var} [[1]]] (probe-calls #(rec/probe Filed {::a 1} rec/every {on-file flip})))))
+    (testing "an entry under the var answers the read of the var, not the read of the function"
+      (is (= [#{::by-fn} [[1]]] (probe-calls #(rec/probe Filed {::a 1} rec/every {#'on-file flip})))))
+    (testing "an entry under each answers both"
+      (is (= [true []] (probe-calls #(rec/probe Filed {::a 1} rec/every {on-file flip #'on-file flip})))))
+    (testing "an entry under the function the var held before it was given a new one matches no read"
+      (let [held on-file]
+        (try
+          (alter-var-root #'on-file (fn [f] (fn [ks] (f ks))))
+          (reset! n 0)
+          (is (= [#{::by-fn ::by-var} [[1] [1]]] (probe-calls #(rec/probe Filed {::a 1} rec/every {held flip}))))
+          (is (= 0 @n))
+          (finally (alter-var-root #'on-file (constantly held))))))))
+
+(deftest an-override-no-read-matches-is-ignored-test
+  (let [spied (atom 0)
+        spy (fn [ks] (swap! spied inc) (zipmap ks (repeat true)))
+        other (fn [ks] (zipmap ks (repeat true)))
+        flip (fn [ks] (zipmap ks (map #(not (contains? #{0 7} %)) ks)))
+        extras {other spy, (fn [ks] (on-file ks)) spy, ::known spy, "on-file" spy, ::value 1}]
+    (testing "entries alone: as no overrides"
+      (is (= (probe-calls #(rec/probe Filed {::a 1}))
+             (probe-calls #(rec/probe Filed {::a 1} rec/every extras)))))
+    (testing "beside an entry a read matches: as that entry alone"
+      (is (= (probe-calls #(rec/probe Filed {::a 1} rec/every {on-file flip}))
+             (probe-calls #(rec/probe Filed {::a 1} rec/every (assoc extras on-file flip)))))
+      (is (= (probe-calls #(rec/probe-all Filed [{::a 1} {::a 0}] rec/every {on-file flip}))
+             (probe-calls #(rec/probe-all Filed [{::a 1} {::a 0}] rec/every (assoc extras on-file flip))))))
+    (is (= 0 @spied) "no entry that no read matches is called")))
+
+(deftest nil-and-the-empty-map-override-nothing-test
+  (doseq [o [nil {}]]
+    (is (= (probe-calls #(rec/probe Filed {::a 1}))
+           (probe-calls #(rec/probe Filed {::a 1} rec/every o))))
+    (is (= (probe-calls #(rec/probe-all Filed [{::a 1}]))
+           (probe-calls #(rec/probe-all Filed [{::a 1}] rec/every o))))))
+
+(deftest a-java-map-of-overrides-is-taken-as-a-map-test
+  (let [flip (fn [ks] (zipmap ks (map #(not (contains? #{0 7} %)) ks)))]
+    (is (= (probe-calls #(rec/probe Filed {::a 1} rec/every {on-file flip}))
+           (probe-calls #(rec/probe Filed {::a 1} rec/every (doto (java.util.HashMap.) (.put on-file flip))))))))
+
+(deftest overrides-that-are-not-a-map-are-refused-before-anything-runs-test
+  (let [n (atom 0)
+        flip (fn [ks] (swap! n inc) (zipmap ks (repeat true)))]
+    (doseq [bad [[[on-file flip]] [] (list [on-file flip]) #{on-file} #{} "abc" "" 42 :kw [on-file flip]]
+            [label call] [["probe" #(rec/probe Filed {::a 1} rec/every %)]
+                          ["probe-all" #(rec/probe-all Filed [{::a 1}] rec/every %)]
+                          ["probe-all of no maps" #(rec/probe-all Filed [] rec/every %)]]]
+      (reset! calls [])
+      (reset! filed-runs [])
+      (reset! n 0)
+      (let [e (try (call bad) nil (catch Exception e e))]
+        (is (instance? clojure.lang.ExceptionInfo e) (str label " " (pr-str bad)))
+        (is (= {:error :recognitum/not-a-map :value bad} (ex-data e)) (str label " " (pr-str bad)))
+        (is (= (str "probe takes a map of overrides, or nil: " (pr-str bad)) (ex-message e)))
+        (is (= [[] [] 0] [@calls @filed-runs @n]) "no check ran, and neither the source nor the override was called")))))
+
 (def seen
   "The binding frame a check body last ran in."
   (atom nil))
@@ -687,3 +817,9 @@
         (is (false? (rec/sealed? old)))
         (is (false? (rec/proves? old rec/every)))
         (is (= {[0] :recognitum/displaced} (update-vals (:failures (err #(rec/seal-all [old]))) :error)))))))
+
+(deftest probe-all-answers-a-vector-in-the-order-of-the-maps
+  (let [answers (rec/probe-all Item [{::a 0 ::b 2} {::a 0}])]
+    (is (vector? answers))
+    (is (true? (get answers 0)))
+    (is (map? (get answers 1)))))

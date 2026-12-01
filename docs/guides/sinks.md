@@ -35,8 +35,10 @@ holds a selection of checks. [checked-in-parts.md](checked-in-parts.md) explains
   (name   [] "the potion has a name" (string? name))
   (price  [] "the price is a whole number of pennies" (pos-int? price))
   (taster [] "the taster is named" (string? taster))
-  (priced [] ::shop "the potion has a price" (rec/extant? price))
-  (tasted [] ::court "a taster drank it first" (rec/extant? taster)))
+  ^::shop
+  (priced [] "the potion has a price" (rec/extant? price))
+  ^::court
+  (tasted [] "a taster drank it first" (rec/extant? taster)))
 
 (rec/defcontext on-the-shelf
   "Sold in the shop: every check but the court's."
@@ -111,10 +113,11 @@ The gate asks two questions, and needs both:
   answer is about the value in hand. It is false for a plain map and for a potion that has
   passed nothing, and it is true or false of one potion for each context separately.
 
-`rec/proves?` runs nothing: it reads what the value remembers. So the gate never runs a check,
-and the code that calls the sink is the code that proves the potion. `(rec/seal v sel)` does
-that for a value of a `rec/defproven-in` type: it runs the checks of `sel` that `v` has not
-passed, and returns `v` or throws.
+`rec/proves?` runs nothing: it reads what the value holds and remembers. So the gate never runs
+a check, and the code that calls the sink is the code that proves the potion.
+`(rec/seal v sel)` does that for a value of a `rec/defproven-in` type: it runs the checks that
+`sel` selects, the checks that those wait on, and the shape check of each field that `v` holds
+or must hold, less those that `v` has passed, and returns `v` or throws.
 
 ```clojure
 (sell! (rec/seal (map->Potion entries) on-the-shelf))
@@ -149,12 +152,13 @@ place of `rec/proves?`, and still asks for the type:
 ;; ExceptionInfo: bank! takes only a sealed Coin
 ```
 
-The last call shows why this gate asks `rec/sealed?`. A draft that is opened from a sealed
-coin remembers every check, so `(rec/proves? x rec/every)` is true of it, and a draft is not
-a value of the type: the next write to it runs no check.
+The last call is refused by both questions. A draft is not an instance of `Coin`, and it is not
+sealed: the next write to it runs no check. `(rec/proves? x rec/every)` alone would accept it,
+since a draft that is opened from a sealed coin remembers every check. So a gate for a
+`rec/defproven` type asks `rec/sealed?`, never `rec/proves?` alone.
 
 `(instance? Coin x)` alone is not the gate. While the type's form is evaluated only once,
-`instance?` and `rec/sealed?` agree. After the form is evaluated again, a function that has
+every instance of `Coin` is sealed. After the form is evaluated again, a function that has
 already run can still hold the earlier class, and its `instance?` is then true of values that
 prove nothing. `rec/sealed?` is false for them wherever it is asked.
 [repl.md](repl.md) and [reference/redefinition.md](../reference/redefinition.md) give the
@@ -165,7 +169,7 @@ details.
 `sell!` has its gate at the top, where a reader of the function looks first. `ring-up!`, which
 does the write, has a gate of its own, so the write refuses an unproven potion even from a
 caller that did not go through `sell!`. The two places are not exclusive. The second gate
-runs no check: it reads what the value remembers.
+runs no check: it reads what the value holds and remembers.
 
 A gate asks about the past. The proof says that each check passed when it last ran. Where a
 check reads a source, such as a database, and the answer may have changed since, the sink
@@ -180,10 +184,19 @@ The convention here is that every public function whose name ends in `!` is a si
 finds them by that convention, hands each one several things that prove nothing, and expects
 each to refuse all of them. A sink that is added later without a gate fails the test.
 
+Two of the things are proven values of other types, so that the test also fails for a gate
+that does not ask the type. The ribbon is proven, and a gate that asks `rec/proves?` alone
+accepts it. The token is sealed, and a gate that asks `rec/sealed?` alone or `rec/proves?`
+alone accepts it.
+
 ```clojure
 (rec/defproven-in Ribbon [color]
   rec/checks
   (color [] "the color is named" (string? color)))
+
+(rec/defproven Token [mark]
+  rec/checks
+  (mark [] "the mark is a keyword" (keyword? mark)))
 
 (defn sinks
   "The public functions of this namespace whose names end in `!`, by name."
@@ -204,6 +217,7 @@ each to refuse all of them. A sink that is added later without a gate fails the 
   [entries                                             ; a plain map
    (map->Potion entries)                               ; a potion that has passed nothing
    (rec/seal (map->Ribbon {::color "red"}) rec/every)  ; a proven value of another type
+   (map->Token {::mark :brass})                        ; a sealed value of another type
    nil])
 
 (into {} (for [[sym sink] (sinks)]
@@ -212,7 +226,10 @@ each to refuse all of them. A sink that is added later without a gate fails the 
 ```
 
 In a test namespace, the last expression is the body of a test that expects `true` for every
-sink. The test needs two more assertions, which the expression above does not make:
+sink. There a keyword written with `::` is a keyword of the test namespace, so the test writes
+the keywords of this namespace through an alias of it, as `counter`: `::counter/not-proven` for
+the gate's error, `::counter/name` for a field's key. The test needs two more assertions, which
+the expression above does not make:
 
 - **Assert the names of the sinks:** `(keys (sinks))`. A test that finds no sink passes for the
   wrong reason.
