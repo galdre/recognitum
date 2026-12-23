@@ -529,12 +529,13 @@
 
 (defn- make-definition
   "The definition of `spec` as the proof strategy takes it: its keys, interfaces, methods (as
-  [[make-methods]] makes them) and `:instead`, and `:unsealed` where `unsealed?`."
+  [[make-methods]] makes them), `:instead` and `:site`, and `:unsealed` where `unsealed?`."
   [spec unsealed? current]
   (cond-> {:keys (mapv :key (:fields spec))
            :interfaces (vec (:interfaces spec))
            :methods (make-methods spec unsealed? current)
-           :instead (:instead spec)}
+           :instead (:instead spec)
+           :site (:site spec)}
     unsealed? (assoc :unsealed true)))
 
 (defn- make-type
@@ -811,7 +812,9 @@
     [[recognitum.record.views/change-guard-maker]] form there. Without them, the type uses the
     makers compiled in this namespace, which every such type shares;
   - optionally `:instead`, a string that closes the message the class's constructor throws
-    when code without the access key calls it: what to call instead.
+    when code without the access key calls it: what to call instead;
+  - optionally `:site`, the class of the code that defines the type, so that code compiled
+    ahead of time finds the type's class.
 
   `wiring` names the proof `:strategy` and the engine's `:define`, `:run-all` and `:runner`,
   which runs the checks that read no source on the calling thread.

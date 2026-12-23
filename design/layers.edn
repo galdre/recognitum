@@ -3,11 +3,13 @@
  ;; syntax-quoted forms included), or an import of a class the module defines.
  :layers {;; the proof
           recognitum.proof           #{}
-          recognitum.proof.key-class.emit #{recognitum.proof}
+          recognitum.proof.key-class.class-files #{}
+          recognitum.proof.key-class.emit #{recognitum.proof recognitum.proof.key-class.class-files}
           recognitum.proof.key-class.analysis #{recognitum.proof}
           recognitum.proof.key-class.changes #{}
           recognitum.proof.key-class #{recognitum.proof recognitum.proof.key-class.analysis
-                                       recognitum.proof.key-class.changes recognitum.proof.key-class.emit}
+                                       recognitum.proof.key-class.changes recognitum.proof.key-class.class-files
+                                       recognitum.proof.key-class.emit}
           ;; the check engine
           recognitum.engine.runtime  #{}
           recognitum.engine.rewrite  #{recognitum.engine.runtime}
@@ -111,6 +113,8 @@
          recognitum.wide-test                       #{recognitum.core}
          ;; reads a source through recognitum.record.probe/sourced to show it allocates nothing
          recognitum.probe-test                      #{recognitum.core recognitum.record.probe}
+         ;; compiles and runs a program of its own, test/compiled, in other JVMs
+         recognitum.compiled-test                   #{}
          recognitum.concern-metadata-test           #{recognitum.core}
          ;; counts the calls of recognitum.record.selection/selected to show that emptiness is worked out once per type
          recognitum.empty-selection-test            #{recognitum.core recognitum.record.selection}

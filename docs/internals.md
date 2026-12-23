@@ -79,10 +79,11 @@ depend on.
 | | `recognitum.engine.rewrite` | Rewrites a body that reads a source into a form that can stop at a read and resume. | `recognitum.engine.runtime` |
 | | `recognitum.engine.runtime` | What a compiled body calls when it runs. | Nothing. |
 | The proof layer | `recognitum.proof` | The protocol between the record layer and a proof strategy. | Nothing. |
-| | `recognitum.proof.key-class` | The one proof strategy that the library has. | `recognitum.proof`, `recognitum.proof.key-class.analysis`, `recognitum.proof.key-class.changes`, `recognitum.proof.key-class.emit` |
+| | `recognitum.proof.key-class` | The one proof strategy that the library has. | `recognitum.proof`, `recognitum.proof.key-class.analysis`, `recognitum.proof.key-class.changes`, `recognitum.proof.key-class.class-files`, `recognitum.proof.key-class.emit` |
 | | `recognitum.proof.key-class.analysis` | What defining a definition takes, or why the strategy refuses it. | `recognitum.proof` |
 | | `recognitum.proof.key-class.changes` | What a value's changes call in place of its write: the net change as pairs, which holds no access key. | Nothing. |
-| | `recognitum.proof.key-class.emit` | The bytecode of the classes the key-class strategy defines. | `recognitum.proof` |
+| | `recognitum.proof.key-class.class-files` | The class files of a definition that is compiled ahead of time: writing them, and finding the ones that match it. | Nothing. |
+| | `recognitum.proof.key-class.emit` | The bytecode of the classes the key-class strategy defines. | `recognitum.proof`, `recognitum.proof.key-class.class-files` |
 
 Three consequences of the table:
 

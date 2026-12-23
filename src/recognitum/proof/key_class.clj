@@ -98,8 +98,9 @@
     handle's `seal`; of an unsealed T, `invoke(key, data, mem)`, for its `build`. It holds no
     access key.
   - `T$I`'s constructor is package-private: only T makes one.
-  - `T.KEY`, the access key, is a package-private static made in `<clinit>`.
-    `claim(fns, removed)` hands it out once, to `define-type`.
+  - `T.KEY`, the access key, is a private static made in `<clinit>`. The private
+    `claim(fns, removed)` hands it out once, to `define-type`. A T that is not claimed yet, as
+    one loaded from a class file, makes no value and takes no write.
   - Besides `recognitum.proof.Proven` and `recognitum.proof.Built`, from a namespace that is
     never reloaded, and the interfaces that a definition lists, only JDK and `clojure.lang`
     interfaces appear in the classes.
@@ -126,9 +127,10 @@
   (:require [recognitum.proof :as proof]
             [recognitum.proof.key-class.analysis :refer [analysis outranked refusal]]
             [recognitum.proof.key-class.changes :refer [carry-fn changes-fn removed]]
+            [recognitum.proof.key-class.class-files :as class-files]
             [recognitum.proof.key-class.emit :as emit])
   (:import [clojure.lang DynamicClassLoader MultiFn RT]
-           [java.lang.reflect Method]))
+           [java.lang.reflect InvocationTargetException Method]))
 
 (set! *warn-on-reflection* true)
 
@@ -303,38 +305,68 @@
          (catch IllegalStateException _
            (let [r (outranked nm k)] (throw (ex-info (:message r) r)))))))
 
+(defn- claim
+  "Claims T, `vc`, for the functions `fns`: its access key, the first time, else nil."
+  [^Class vc fns]
+  (let [m (doto (.getDeclaredMethod vc "claim" (into-array Class [(class (object-array 0)) Object]))
+            (.setAccessible true))]
+    (try (.invoke m nil (object-array [(object-array fns) removed]))
+         (catch InvocationTargetException e
+           (when-not (instance? SecurityException (.getCause e)) (throw e))))))
+
+(defn- define-classes
+  "Defines T, of the internal name `t` and the bytes `value-bytes`, and the classes `helpers`,
+  each `[internal-name bytes]`, in a new loader. Returns T."
+  [^String t value-bytes helpers]
+  (let [loader  (DynamicClassLoader. (RT/baseLoader))
+        define! (fn [^String nm b] (.defineClass loader (.replace nm \/ \.) b nil))
+        vc      (define! t value-bytes)]
+    (doseq [[nm b] helpers] (define! nm b))
+    vc))
+
 (defn- define
   "Defines the type `type-name`, or a type with no name where it is nil, from `definition`, and
   returns its handle. Where [[analysis]] refuses the definition, throws the refusal as
   `ex-info` data with its message, and defines nothing: no class is left under the type's
-  name."
+  name.
+
+  A definition that compiled code makes takes its classes from their class files, where they
+  match it and nothing has claimed them. Any other defines new classes in memory, and writes
+  their class files too where it is being compiled ahead of time."
   [type-name definition]
-  (let [{ks :keys :keys [refusal interfaces plan prefs unsealed instead]} (analysis definition)
-        _      (when refusal (throw (ex-info (:message refusal) refusal)))
+  (let [{ks :keys :keys [refusal interfaces plan prefs unsealed instead site]} (analysis definition)
+        _       (when refusal (throw (ex-info (:message refusal) refusal)))
         ^String n (if type-name (class-name type-name) (fresh-name))
-        t      (.replace n \. \/)
-        d      (str t "$Draft")
-        loader (DynamicClassLoader. (RT/baseLoader))
-        _      (prefer-print-as-map! prefs)
-        vc     (.defineClass loader n (emit/value-class-bytes t interfaces plan ks unsealed instead) nil)
-        _      (when unsealed (flag! own-unsealed vc))
-        _      (dotimes [i (count ks)]
-                 (.defineClass loader (.replace ^String (emit/thunk-name t i) \/ \.) (emit/thunk-bytes t i) nil))
-        _      (.defineClass loader (.replace ^String (emit/iter-name t) \/ \.) (emit/iter-bytes t ks) nil)
-        dc     (.defineClass loader (.replace d \/ \.) (emit/draft-class-bytes d t) nil)
-        _      (flag! own-drafts dc)
-        make   (.newInstance (.getConstructor ^Class (.defineClass loader (str n "$New") (emit/maker-bytes t unsealed) nil)
-                                              (make-array Class 0))
-                             (object-array 0))
-        key    (.invoke (.getMethod ^Class vc "claim" (into-array Class [(class (object-array 0)) Object]))
-                        nil (object-array [(object-array (map :f plan)) removed]))]
+        t       (.replace n \. \/)
+        site    (when type-name site)
+        _       (prefer-print-as-map! prefs)
+        value   (emit/value-class-bytes t interfaces plan ks unsealed instead)
+        helpers (vec (emit/helper-classes t ks unsealed))
+        stamp   (when site (class-files/stamp site (cons [t value] helpers)))
+        fns     (map :f plan)
+        marks   (cond-> [recognitum.proof.Proven] unsealed (conj recognitum.proof.Built))
+        filed   (class-files/compiled site n stamp (concat marks interfaces))
+        ;; nil where an earlier run of the definition claimed the class of the file: then this
+        ;; run is a redefinition
+        filed-key (when filed (claim filed fns))
+        ^Class vc (if filed-key filed (define-classes t value helpers))
+        key     (or filed-key (claim vc fns))
+        part    (fn ^Class [suffix] (Class/forName (str n suffix) true (.getClassLoader vc)))
+        ^Class dc (part "$Draft")
+        make    (.newInstance (.getConstructor ^Class (part "$New") (make-array Class 0)) (object-array 0))]
+    (when unsealed (flag! own-unsealed vc))
+    (flag! own-drafts dc)
+    (when (class-files/writing? site)
+      (class-files/write! (conj helpers [t (emit/value-class-bytes t interfaces plan ks unsealed instead stamp)])))
     (if unsealed
       (unsealed-handle vc dc make key)
       (handle vc dc make key ks))))
 
 (def strategy
   "The key-class proof strategy. Each `define-type` emits T and `T$Draft` into a new loader
-  and claims T's access key. The same name again is a redefinition: a new class pair with a
+  and claims T's access key; one that code compiled ahead of time makes takes them from their
+  class files, the first time, where [[recognitum.proof.key-class.class-files/compiled]]
+  finds that they match. The same name again is a redefinition: a new class pair with a
   new access key. A refused definition throws and leaves the type as it was: no handle exists
   for it, and no access key is claimed."
   (reify proof/Strategy

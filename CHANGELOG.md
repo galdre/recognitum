@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.4.1 (2026-12-23)
+
+### Fixed
+
+- A program compiled ahead of time can name the class of a `rec/defproven` or
+  `rec/defproven-in` type. The type's class was made when the program ran, and no class file
+  held it. So a compiled namespace that named the class in `extend-protocol` or `defmethod`
+  threw `ClassNotFoundException` as it loaded, and an application with such a namespace did not
+  start. `(instance? T x)` and a call hinted `^T` threw `NoClassDefFoundError`.
+
+  Compiling a definition now also writes the class files of its type under `*compile-path*`,
+  as compiling a `defrecord` does, and the compiled definition uses them. Compile code that
+  was compiled with an earlier version again, the types' namespaces and their callers, from an
+  empty class folder.
+
+  - The compiled program needs the class files of recognitum too, as `compile` writes them. A
+    build that keeps only the application's own class files leaves the types' classes unable
+    to load.
+  - A class file that does not match its definition, as where a protocol that the type
+    implements was compiled again and the type was not, is not used. The type is then defined
+    in memory, and a warning on `*err*` names its class. Compiled code that names the class may
+    not recognize the type's values until the application is compiled again.
+  - As with `defrecord`, a type that a running program defines again gets a new class, and
+    compiled code that names the class with `instance?` or a type hint keeps the one from the
+    class file. `rec/sealed?` answers for the current definition.
+  - Define a type once in a namespace that is compiled. Where one namespace defines a type
+    twice, a compiled namespace that loads later may find the class of the first definition.
+
 ## 0.4.0 (2026-11-30)
 
 ### Breaking

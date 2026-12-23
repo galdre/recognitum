@@ -9,7 +9,8 @@
 
   Each emitter takes `t`, T's internal name (`my/ns/T`), and what the definition declares,
   and answers the class's bytes; it defines nothing."
-  (:require [recognitum.proof])
+  (:require [recognitum.proof]
+            [recognitum.proof.key-class.class-files :refer [stamp-field]])
   (:import [clojure.asm ClassWriter Opcodes Type Label MethodVisitor]
            [clojure.lang RT]))
 
@@ -33,12 +34,12 @@
   (.visitInsn mv Opcodes/ATHROW))
 
 (defn- require-key!
-  "if (local[slot] != T.KEY) throw new SecurityException(msg)"
+  "if (!T.key$(local[slot])) throw new SecurityException(msg)"
   [^MethodVisitor mv t slot msg]
   (let [ok (Label.)]
     (.visitVarInsn mv Opcodes/ALOAD (int slot))
-    (.visitFieldInsn mv Opcodes/GETSTATIC t "KEY" OBJ-D)
-    (.visitJumpInsn mv Opcodes/IF_ACMPEQ ok)
+    (.visitMethodInsn mv Opcodes/INVOKESTATIC t "key$" (str "(" OBJ-D ")Z") false)
+    (.visitJumpInsn mv Opcodes/IFNE ok)
     (throw! mv SecurityException msg)
     (.visitLabel mv ok)))
 
@@ -719,14 +720,16 @@
 (defn- field-declarations!
   "Declares T's fields:
 
-  - static: KEY and ABSENT; `claimed`, the flag of claim; FNS and REMOVED, which claim sets;
+  - static: KEY and ABSENT; STAMP, where `stamp` is not nil, a constant that holds it; `claimed`, the flag of claim; FNS and REMOVED, which claim sets;
     WRITES, CHG and GATE, which install sets;
   - per value: ext, _meta, cnt and, where unsealed, mem;
   - per declared key i: the static K<i>, the static G<i>, which install sets, and the field
     f<i>."
-  [^ClassWriter cw n unsealed?]
+  [^ClassWriter cw n unsealed? stamp]
   (let [priv Opcodes/ACC_PRIVATE stat Opcodes/ACC_STATIC fin Opcodes/ACC_FINAL]
-    (doseq [[acc nm d] (concat [[(bit-or stat fin) "KEY" OBJ-D]
+    (when stamp
+      (.visitEnd (.visitField cw (int (bit-or priv stat fin)) stamp-field "Ljava/lang/String;" nil stamp)))
+    (doseq [[acc nm d] (concat [[(bit-or priv stat fin) "KEY" OBJ-D]
                                 [(bit-or stat fin) "ABSENT" OBJ-D]
                                 [(bit-or priv stat) "claimed" "Z"]
                                 [(bit-or priv stat Opcodes/ACC_VOLATILE) "WRITES" IFN-D]
@@ -756,12 +759,23 @@
     (op! mv Opcodes/RETURN)
     (end! mv)))
 
-(defn- static-claim!
-  "public static synchronized Object claim(Object[] fns, Object removed): the first call sets
-  FNS and REMOVED, the strategy's marker for a removed key, and returns KEY; a later call
-  throws SecurityException."
+(defn- key-method!
+  "static boolean key$(Object k) { return k == KEY; }, package-private: T$Draft calls it too."
   [^ClassWriter cw t]
-  (let [mv (method cw (bit-or Opcodes/ACC_PUBLIC Opcodes/ACC_STATIC Opcodes/ACC_SYNCHRONIZED) "claim" (str "([Ljava/lang/Object;" OBJ-D ")" OBJ-D))
+  (let [mv (method cw Opcodes/ACC_STATIC "key$" (str "(" OBJ-D ")Z")) other (Label.)]
+    (aload! mv 0) (static! mv t "KEY" OBJ-D) (jump! mv Opcodes/IF_ACMPNE other)
+    (op! mv Opcodes/ICONST_1 Opcodes/IRETURN)
+    (.visitLabel mv other)
+    (op! mv Opcodes/ICONST_0 Opcodes/IRETURN)
+    (end! mv)))
+
+(defn- static-claim!
+  "private static synchronized Object claim(Object[] fns, Object removed): the first call sets
+  FNS and REMOVED, the strategy's marker for a removed key, and returns KEY; a later call
+  throws SecurityException. Private, since a class read from a class file can be loaded before
+  its definition claims it."
+  [^ClassWriter cw t]
+  (let [mv (method cw (bit-or Opcodes/ACC_PRIVATE Opcodes/ACC_STATIC Opcodes/ACC_SYNCHRONIZED) "claim" (str "([Ljava/lang/Object;" OBJ-D ")" OBJ-D))
         fresh (Label.)]
     (.visitFieldInsn mv Opcodes/GETSTATIC t "claimed" "Z")
     (jump! mv Opcodes/IFEQ fresh)
@@ -1457,8 +1471,9 @@
     the last element of what CHG answered; it has no guards, and its assocEx is its assoc
     where the key is absent;
   - `instead`, the words that close the message of T's constructor called without the access
-    key, as [[no-key-message]] says."
-  [t ifaces plan ks unsealed? instead]
+    key, as [[no-key-message]] says;
+  - `stamp`, a string that the static field STAMP holds, or nil for no such field."
+  [t ifaces plan ks unsealed? instead & [stamp]]
   (let [cw    (ClassWriter. ClassWriter/COMPUTE_FRAMES)
         n     (count ks)
         folds (folds-of plan)
@@ -1484,8 +1499,9 @@
                                     (load-field mv t i) (op! mv Opcodes/AASTORE)
                                     (.visitIincInsn mv p 2)))))]
     (class-header! cw t n ifaces folds unsealed?)
-    (field-declarations! cw n unsealed?)
+    (field-declarations! cw n unsealed? stamp)
     (static-initializer! cw t ks)
+    (key-method! cw t)
     (static-claim! cw t)
     (static-install! cw t n)
     (static-gate! cw t)
@@ -1530,7 +1546,7 @@
   marked checks:
 
   - accept(key, check), of BiConsumer, marks `check`, and throws SecurityException unless
-    `key` is T.KEY;
+    `key` is T's KEY;
   - test(check), of Predicate, answers whether `check` is marked;
   - the static gate() returns T.gate()."
   [d t]
@@ -1570,3 +1586,13 @@
       (.visitInsn Opcodes/IRETURN) (end!))
     (.visitEnd cw)
     (.toByteArray cw)))
+
+(defn helper-classes
+  "The classes of a definition besides T, `t`, each `[internal-name bytes]`: a thunk for each of
+  the declared keys `ks`, the iterator, the draft class and the maker."
+  [t ks unsealed?]
+  (let [d (str t "$Draft")]
+    (concat (for [i (range (count ks))] [(thunk-name t i) (thunk-bytes t i)])
+            [[(iter-name t) (iter-bytes t ks)]
+             [d (draft-class-bytes d t)]
+             [(str t "$New") (maker-bytes t unsealed?)]])))

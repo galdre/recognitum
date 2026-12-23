@@ -62,7 +62,7 @@
 
 (def ^:private own
   "The [name parameter-types] of the methods T declares for itself, statics included."
-  #{["claim" [(class (object-array 0)) Object]] ["install" [Object Object Object (class (object-array 0)) Object]] ["gate" []]
+  #{["claim" [(class (object-array 0)) Object]] ["install" [Object Object Object (class (object-array 0)) Object]] ["gate" []] ["key$" [Object]]
     ["create" [clojure.lang.IPersistentMap]] ["delta$" [Object Object]] ["index$" [Object]] ["plain" [Object]] ["withExt" [clojure.lang.IPersistentMap]]
     ["writeReplace" []] ["getLookupThunk" [clojure.lang.Keyword]] ["memory$" []]
     ["readObject" [java.io.ObjectInputStream]] ["meta" []] ["withMeta" [clojure.lang.IPersistentMap]]
@@ -131,7 +131,7 @@
 
   - that is not `{:interfaces [class ...] :methods {signature f}}`;
   - whose keys are not distinct keywords, or are more than [[max-keys]];
-  - whose `:unsealed` is not true, false or nil;
+  - whose `:unsealed` is not true, false or nil, or whose `:site` is neither a class nor nil;
   - one of whose `interfaces` a draft implements."
   [definition interfaces methods]
   (when-not (and (map? definition) (or (nil? interfaces) (sequential? interfaces))
@@ -145,6 +145,8 @@
       (refuse :too-many-keys (str "a definition declares at most " max-keys " keys") (count ks))))
   (when-not (contains? #{nil true false} (:unsealed definition))
     (refuse :malformed ":unsealed is true or false" (:unsealed definition)))
+  (when-not (or (nil? (:site definition)) (class? (:site definition)))
+    (refuse :malformed ":site is a class or nil" (:site definition)))
   (doseq [^Class i interfaces
           :when (and (not= Object i) (some #(.isAssignableFrom i %) draft-interfaces))]
     (refuse :draft-interface "a draft implements this interface, and a draft implements none of its definition's" i
@@ -246,10 +248,13 @@
         by-sig  (by-signature listed)
         given   (given-methods by-sig methods)
         _       (refuse-default-clashes! listed by-sig given)
-        sigs    (distinct (concat (for [k (keys by-sig)
-                                        :when (and (not (apply implemented? k)) (empty? (default-bodies listed k)))]
-                                    k)
-                                  (keys given)))]
+        ;; sorted, so that one definition has one order of methods in every JVM: a class file
+        ;; names each method's function by its index in this order
+        sigs    (sort-by (fn [[n ps]] [n (mapv #(.getName ^Class %) ps)])
+                         (distinct (concat (for [k (keys by-sig)
+                                                 :when (and (not (apply implemented? k)) (empty? (default-bodies listed k)))]
+                                             k)
+                                           (keys given))))]
     [(vec (remove #(= Object %) (distinct interfaces)))
      (vec (for [[n ps :as k] sigs
                 :let [^Method m (by-sig k)]]
@@ -287,7 +292,7 @@
            (catch IllegalStateException _ (throw (ex-info "refused" {:recognitum.proof.key-class/refusal (outranked nm k)})))))))
 
 (defn analysis
-  "What defining `definition` takes, `{:interfaces :plan :prefs :keys :unsealed :instead}`,
+  "What defining `definition` takes, `{:interfaces :plan :prefs :keys :unsealed :instead :site}`,
   or why it is refused, `{:refusal r}`. Defines and sets nothing. Besides [[plan]]'s refusals,
   refuses:
 
@@ -311,7 +316,7 @@
       (let [prefs (print-preferences ifaces)]
         (check-outranked prefs)
         {:interfaces ifaces :plan plan :prefs prefs :keys (vec (:keys definition))
-         :unsealed (true? (:unsealed definition)) :instead instead}))
+         :unsealed (true? (:unsealed definition)) :instead instead :site (:site definition)}))
     (catch clojure.lang.ExceptionInfo e
       (if-let [r (:recognitum.proof.key-class/refusal (ex-data e))] {:refusal r} (throw e)))))
 

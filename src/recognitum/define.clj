@@ -127,9 +127,10 @@
 
   - the type's name, its fields, its checks `all`, its interfaces and its methods;
   - `:instead`, the remedy that ends the refusal of the class's own constructor;
+  - `:site`, the class of the function that the local `define` names, which evaluates this form;
   - for a sealed type, `:guard` and `:change`, the makers of its guards; for an unsealed type,
     `:unsealed true`."
-  [tname tag-sym fields optional key-of all interfaces methods factories unsealed wiring]
+  [tname tag-sym fields optional key-of all interfaces methods factories unsealed wiring define]
   `(recognitum.record/define-type
      ~(merge
        `{:name '~tag-sym
@@ -137,7 +138,8 @@
          :checks ~(mapv #(select-keys % [:id :doc :concerns :waits :gate :reads :sources :fetches? :shape-of :run]) all)
          :interfaces ~interfaces
          :methods ~(into {} (for [m methods] [(:sig m) (method-fn tname fields key-of m)]))
-         :instead ~(instead tag-sym factories)}
+         :instead ~(instead tag-sym factories)
+         :site (class ~define)}
        (if unsealed
          {:unsealed true}
          `{:guard (recognitum.record.views/guard-maker)
@@ -199,12 +201,14 @@
                                     "Checks nothing: the value has passed nothing."
                                     "Runs every check, or throws.")
                                   t key-of)
-        define-it (define-type-form tname tag-sym fields optional key-of all interfaces methods factories unsealed wiring)
+        define (gensym "define")
+        define-it (define-type-form tname tag-sym fields optional key-of all interfaces methods factories unsealed wiring
+                    define)
         inputs (input-bindings bindings input-sym)
         new-vars (set (remove #(.getMapping *ns* %) (map second factories)))]
     `(let [~@inputs
            ~t (recognitum.define/defined ~(:where ctx) '~(ns-name *ns*) '~tname ~classname '~new-vars
-                (fn [] ~define-it))]
+                (fn ~define [] ~define-it))]
        ~@factories
        (recognitum.record.values/value-class ~t))))
 

@@ -71,6 +71,10 @@
       constructor. Called without the access key, the constructor throws with a message that
       names the class and closes with these words, or with the strategy's own where
       `:instead` is nil or absent. The class keeps its words after the type is redefined.
+    - `:site`, a class: that of the code that makes this definition. A strategy that makes
+      classes needs it to serve code compiled ahead of time, which finds the type's classes as
+      files: it tells the strategy which files are this definition's. Where it is nil or absent,
+      the type works only in the JVM that defines it.
 
     Without a definition, the values implement no interface of their own. Where [[refusal]]
     answers a refusal of `definition`, throws `ex-info` with that refusal as its data and its
