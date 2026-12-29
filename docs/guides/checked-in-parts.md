@@ -15,10 +15,10 @@ that needs proof asks two questions of a value: `instance?` for the type, and
 ## The solution
 
 Two **concerns** mark the checks. A concern is a mark that `rec/defconcern` defines, and a
-check carries it where the concern's id, such as `::shop`, or its name, `shop`, follows the
-clause's wait vector. A **context** is a
-var that `rec/defcontext` defines to hold a **selection**, which is a value that selects some
-of a type's checks. `guild-licensed` is a **source**, a function that a check body reads with
+check carries it where the metadata written before its clause names it, by its id, as in
+`^::shop`, or by its name, as in `^{:concerns #{shop}}`. A **context** is a var that
+`rec/defcontext` defines to hold a **selection**, which is a value that selects some of a type's
+checks. `guild-licensed` is a **source**, a function that a check body reads with
 `rec/fetch-each`.
 
 ```clojure
