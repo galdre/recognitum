@@ -127,6 +127,27 @@ that read no source:
 ;; => #{::ingredient ::grams}
 ```
 
+`rec/fetching` takes the source's var, or a function that the var holds, whether the check's
+body reads `on-shelf` or `#'on-shelf`. To keep a selection, as in a context, name the var:
+`(rec/fetching #'on-shelf)` selects the check however often `on-shelf` is defined again. A
+selection that holds a function selects the check while the var holds that function, or where the
+body reads `on-shelf` and the var held it when the check was defined.
+
+The var must be the one that the body names, or one that it leads to:
+
+- Where `app/on-shelf` is defined as `(def on-shelf impl/on-shelf)`, it holds a function. For a body
+  that reads `app/on-shelf`, `(rec/fetching #'app/on-shelf)` selects the check and
+  `(rec/fetching #'impl/on-shelf)` does not.
+- Where it is defined as `(def on-shelf #'impl/on-shelf)`, it holds a var. Then
+  `(rec/fetching #'impl/on-shelf)` selects the check too, and so does the function that
+  `impl/on-shelf` holds. Once `app/on-shelf` is defined again, what it leads to then selects the
+  check, and that function no longer does. The var `#'impl/on-shelf` still does where the body reads
+  `app/on-shelf`, which held it when the check was defined.
+
+A check that reads its source by a local or another expression, such as `(:shelf sources)`, is
+not selected by `rec/fetching`, so a recheck by that source can return `true` without running it.
+Select it by its id or with `rec/every`.
+
 ## Answering in a source's place
 
 Two ways give a check another answer than the source's:
@@ -165,6 +186,11 @@ the var `#'on-shelf`. A function is equal only to itself, so:
   var does not answer a read of the function;
 - once the var holds a new function, as after `on-shelf` is defined again, an override under
   the function it held before answers no read.
+
+`rec/fetching` does not tell the two apart. A probe by `(rec/fetching on-shelf)` also runs a
+check that reads `#'on-shelf`, and an override under the function leaves that read to the
+source. To keep a probe from the source whichever way a body reads it, give the override under
+the function and under each var that a body reads it through: `{on-shelf f, #'on-shelf f}`.
 
 An override that no read finds is ignored: the probe neither calls it nor refuses it. So one
 map of overrides may serve several types, each of which reads only some of its sources.

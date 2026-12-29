@@ -459,12 +459,14 @@
   (when (and (seq? x) (contains? '#{&field &extant? &fetch &fetch-each} (first x)))
     [(first x) (second x)]))
 
-(defn- global-source?
-  "Whether a source form names the same object wherever the type is: a constant, or a symbol
-  that resolves to a var."
+(defn- global-sources
+  "The forms by which a type records the source form `src`: a constant or a `(var x)` form as it
+  stands, or, for a symbol that names a var, both the var and `{:recognitum.select/captured src}`,
+  which evaluates to hold what the var holds when the check is defined. Nil for any other source."
   [ctx src]
-  (or (keyword? src) (string? src) (number? src)
-      (and (symbol? src) (var? (resolve-in ctx src)))))
+  (cond (or (keyword? src) (string? src) (number? src)) [src]
+        (and (symbol? src) (var? (resolve-in ctx src))) [(list 'var src) {:recognitum.select/captured src}]
+        (and (seq? src) (= 'var (first src))) [src]))
 
 (defn analyze
   "Reads `body`, a check body or input clause. `ctx` holds:
@@ -484,7 +486,8 @@
     symbol, and each read written as a read form: `(&field key)`, `(&extant? key)`,
     `(&fetch src k)` or `(&fetch-each src ks)`;
   - `:reads`, the field symbols that the body reads or tests for presence;
-  - `:sources`, the distinct source forms that name a var or are a constant;
+  - `:sources`, the distinct forms by which a type records the sources that name a var or are a
+    constant, as [[global-sources]] returns them;
   - `:fetches?`, whether the body reads any source.
 
   Throws the refusal of the definition on a refused body, among them a body that writes
@@ -506,7 +509,7 @@
         sources (for [[h src] reads :when (#{'&fetch '&fetch-each} h)] src)]
     {:form out
      :reads (set (for [[h k] reads :when (#{'&field '&extant?} h)] (by-key k)))
-     :sources (vec (distinct (filter #(global-source? c %) sources)))
+     :sources (vec (distinct (mapcat #(global-sources c %) sources)))
      :fetches? (boolean (seq sources))}))
 
 ;;; ------------------------------------------------------------------ input clauses

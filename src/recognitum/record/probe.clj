@@ -116,6 +116,7 @@
     (throw (ex-info (str "probe takes a map of overrides, or nil: " (pr-str overrides))
                     {:error :recognitum/not-a-map :value overrides})))
   (let [type (probe-type! c)
+        sel (select/settled type sel)
         picked (select/select type sel)
         to-run (select/closure type picked)
         assumed (set/difference (:ids type) to-run)

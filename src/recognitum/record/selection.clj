@@ -38,28 +38,40 @@
           (comp (mapcat #(get-in type [:by-id % :reads])) (filter required))
           (select/closure type (remove vector? s)))))
 
+(defn- asked-v
+  "[[asked*]] as a vector."
+  [type sel]
+  (vec (sort-by str (asked* type sel))))
+
+(defn- nothing*?
+  "Whether `sel` selects no check of `type`, presence checks among them."
+  [type sel]
+  (empty? (selected type sel)))
+
+(defn- kept
+  "`(work-out type sel)`, kept in `cache`, one of the type's caches by selection, while it has
+  room. What a selection by source selects can change, so it is worked out at each call."
+  [^java.util.concurrent.ConcurrentHashMap cache work-out type sel]
+  (let [found (when (some? sel) (.get cache sel))]
+    (if (some? found)
+      found
+      (let [x (work-out type sel)]
+        (when (and (< (.size cache) 1000) (not (select/by-source? sel)))
+          (.putIfAbsent cache sel x))
+        x))))
+
 (defn asked
-  "[[asked*]] as a vector, kept per type and selection while the type's cache has room."
+  "[[asked*]] as a vector, [[kept]] per type and selection."
   [type sel]
   (if (= select/every sel)
     (:recognitum.record/required-v type)
-    (let [^java.util.concurrent.ConcurrentHashMap kept (:recognitum.record/asked type)]
-      (or (.get kept sel)
-          (let [a (vec (sort-by str (asked* type sel)))]
-            (when (< (.size kept) 1000) (.putIfAbsent kept sel a))
-            a)))))
+    (kept (:recognitum.record/asked type) asked-v type sel)))
 
 (defn nothing?
   "Whether `sel` selects no check of `type` and asks the presence of none of its required
-  fields, kept per type and selection while the type's cache has room."
+  fields, [[kept]] per type and selection."
   [type sel]
-  (let [^java.util.concurrent.ConcurrentHashMap kept (:recognitum.record/nothing type)
-        b (when (some? sel) (.get kept sel))]
-    (if (some? b)
-      b
-      (let [b (empty? (selected type sel))]
-        (when (< (.size kept) 1000) (.putIfAbsent kept sel b))
-        b))))
+  (kept (:recognitum.record/nothing type) nothing*? type sel))
 
 (defn refused-for?
   "Whether a seal by `sel` of a value of the unsealed `type` is refused for its selection: `sel`

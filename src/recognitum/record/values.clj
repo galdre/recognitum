@@ -186,9 +186,10 @@
          :else (let [t (type-of d)]
                  (some->> t (refuse-type! d))
                  (cond (and t (unsealed? t))
-                       (do (when (and (refused-for? t sel) (current? t))
-                             (throw (selects-nothing-refusal t sel)))
-                           ((gate t) :recognitum.record/seal d (select/select t sel)))
+                       (let [settled (select/settled t sel)]
+                         (when (and (refused-for? t settled) (current? t))
+                           (throw (selects-nothing-refusal t sel)))
+                         ((gate t) :recognitum.record/seal d (select/select t settled)))
                        t (do (nothing? t sel) (refuse-displaced! t d) (throw (not-sealable d)))
                        :else (throw (not-sealable d)))))))
 
@@ -208,7 +209,8 @@
   asks the presence of none of its required fields. `every` selects nothing only in a type
   with no check and no required field."
   [sel x]
-  (nothing? (type-of! x) sel))
+  (let [type (type-of! x)]
+    (nothing? type (select/settled type sel))))
 
 (defn proves?
   "Whether `x` holds every required field and passes every check that `sel` names in its
@@ -229,7 +231,8 @@
   [x sel]
   (let [type (when-not (class? x) (type-of x))]
     (if (and type (or (draft? x) (instance? (:recognitum.record/class type) x)) (current? type))
-      (let [nothing (and (nothing? type sel) (not= select/every sel))
+      (let [sel (select/settled type sel)
+            nothing (and (nothing? type sel) (not= select/every sel))
             whole? (fn []
                      (let [data (data-of x)]
                        (and (nil? (missing type data))
@@ -258,4 +261,5 @@
 (defn checks-of
   "The ids of the checks `sel` names in the type of `x`: a value, a draft or a type's class."
   [sel x]
-  (select/select (type-of! x) sel))
+  (let [type (type-of! x)]
+    (select/select type (select/settled type sel))))

@@ -162,7 +162,7 @@ no more times than the bound that
 A check that read a source judged the value by the answer that the source gave then. Nothing
 runs the check again when the answer changes: the value stays sealed. Code that must know the
 answer now calls `rec/recheck`, which runs the selected checks again and returns `true` or a
-report. `(rec/fetching source)` selects the checks that read `source`:
+report. Select the check by its id:
 
 ```clojure
 (def refund (map->Refund {::actor "dana" ::order-id 42 ::amount 1500}))
@@ -173,7 +173,7 @@ report. `(rec/fetching source)` selects the checks that read `source`:
 ;; => true
 (rec/check refund rec/every)
 ;; => true
-(keys (:failed (rec/recheck refund (rec/fetching allowed))))
+(keys (:failed (rec/recheck refund ::may-refund)))
 ;; => (::may-refund)
 (rec/sealed? refund)
 ;; => true
@@ -182,6 +182,13 @@ report. `(rec/fetching source)` selects the checks that read `source`:
 `rec/check` answered `true` without a call: a sealed value passes every check, so `rec/check`
 runs nothing on it. The recheck reports the failure and leaves the value sealed. A function
 that acts on the refund decides what to do with the report.
+
+`(rec/fetching allowed)` selects the checks that read `allowed`, whatever their ids. It can miss a
+check that reads `allowed` through a map or a local. If it misses every check, the recheck runs
+nothing and returns `true`. The id of one of the type's own checks, such as `::may-refund`, cannot
+miss that way: once the type has no such check, the recheck throws. The id of a concern or of a
+bundle's check can still select nothing.
+
 [reference/memory.md](../reference/memory.md) states what a value and a draft remember, and
 [guarantee.md](../guarantee.md) states this limit of the proof.
 

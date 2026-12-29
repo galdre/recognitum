@@ -91,6 +91,7 @@
   check runs, as [[recognitum.record.values/seal]] throws for it."
   [x sel]
   (let [type (value-type! x)
+        sel (select/settled type sel)
         picked (select/select type sel)]
     (refuse-displaced! type x)
     (if (or (draft? x) (unsealed? type))
@@ -105,6 +106,7 @@
   sealed value is left as it is. Returns and throws as [[check]] does."
   [x sel]
   (let [type (value-type! x)
+        sel (select/settled type sel)
         picked (select/select type sel)
         _ (refuse-displaced! type x)
         known (passes-of type x)
@@ -141,6 +143,7 @@
                       (let [type (value-type! x)]
                         (when-not (.containsKey per-type type)
                           (let [[sel kind] (plan type)
+                                sel (select/settled type sel)
                                 picked (select/select type sel)
                                 closed (select/closure type picked)]
                             ;; a batch that holds a draft or a value of a displaced definition

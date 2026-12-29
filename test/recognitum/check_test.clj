@@ -312,3 +312,110 @@
         (is (= 100 ((ks 11) (rec/seal (writing 2r110000000000 100)))))
         (is (= 1000 @builds)))
       (finally (remove-ns (ns-name n))))))
+
+;;; Selecting by a source whose var holds another function than when the type was defined.
+
+(defn allowed [ks] (zipmap ks (repeat true)))
+
+(rec/defchecks permitted [who]
+  rec/checks
+  (who-allowed [] (rec/fetch allowed who)))
+
+(rec/defproven ByName [id]
+  permitted
+  (who [] id)
+  rec/checks
+  (may [] (rec/fetch allowed id)))
+
+(rec/defproven ByVar [id]
+  rec/checks
+  (may-var [] (rec/fetch #'allowed id)))
+
+(def ^:private refuse-all (fn [ks] (zipmap ks (repeat false))))
+
+(defn- failed [report] (set (keys (:failed report))))
+
+(deftest fetching-selects-by-the-source-s-var-or-what-it-holds-now
+  (let [by-name (->ByName 1)
+        by-var (->ByVar 1)
+        ids #{::may ::who-allowed}]
+    (doseq [source [allowed #'allowed]]
+      (is (= ids (rec/checks-of (rec/fetching source) ByName)))
+      (is (= #{::may-var} (rec/checks-of (rec/fetching source) ByVar)))
+      (is (true? (rec/recheck by-name (rec/fetching source)))))
+    (with-redefs [allowed refuse-all]
+      (doseq [source [allowed #'allowed]]
+        (is (= ids (failed (rec/recheck by-name (rec/fetching source)))))
+        (is (= #{::may-var} (failed (rec/recheck by-var (rec/fetching source)))))))))
+
+(deftest a-kept-selection-by-source-still-selects-once-the-source-is-defined-again
+  (let [by-name (->ByName 1)
+        ids #{::may ::who-allowed}]
+    (doseq [sel [(rec/fetching allowed) (rec/fetching #'allowed)]]
+      (with-redefs [allowed refuse-all]
+        (is (= ids (failed (rec/recheck by-name sel))))))))
+
+(defn primary [ks] (zipmap ks (repeat true)))
+(defn backup [ks] (zipmap ks (repeat true)))
+(def active #'primary)
+
+(rec/defchecks admitted [who]
+  rec/checks
+  (who-admitted [] (rec/fetch active who)))
+
+(rec/defproven Through [id]
+  admitted
+  (who [] id)
+  rec/checks
+  (by-name [] (rec/fetch active id))
+  (by-var [] (rec/fetch #'active id)))
+
+(deftest a-source-var-that-holds-a-var-is-followed-to-what-it-leads-to-now
+  (let [v (->Through 1)
+        ids #{::who-admitted ::by-name ::by-var}
+        selected #(rec/checks-of (rec/fetching %) Through)]
+    (doseq [source [#'active #'primary primary]]
+      (is (= ids (selected source))))
+    (is (= #{} (selected backup)))
+    (testing "a recheck by the function finds that it now refuses"
+      (with-redefs [primary refuse-all]
+        (is (= ids (failed (rec/recheck v (rec/fetching primary)))))))
+    (testing "once the var holds another var"
+      (with-redefs [active #'backup, backup refuse-all]
+        (is (= ids (failed (rec/recheck v (rec/fetching backup)))))
+        (is (= #{} (selected primary)))
+        (is (= ids (failed (rec/recheck v (rec/except rec/every (rec/fetching primary))))))
+        (is (= #{::who-admitted ::by-name} (selected #'primary))
+            "the var held when a check was defined selects the check that names its source by a symbol")))))
+
+(def ^:private round-again nil)
+
+(deftest a-source-var-that-leads-back-to-itself-is-followed-once
+  (with-redefs [active #'round-again, round-again #'active]
+    (is (= #{::who-admitted ::by-name ::by-var} (rec/checks-of (rec/fetching #'round-again) Through)))
+    (is (= #{} (rec/checks-of (rec/fetching backup) Through)))))
+
+(deftest the-missing-fields-of-a-check-by-source-follow-the-source-s-var
+  (let [other (fn [ks] (zipmap ks (repeat true)))]
+    (doseq [sel [(rec/fetching other) (rec/union (rec/fetching other))]
+            :let [missing #(:missing (rec/check (rec/draft ByName) sel))]]
+      (is (nil? (missing)))
+      (with-redefs [allowed other]
+        (is (= #{::id} (missing))))
+      (is (nil? (missing))))))
+
+(rec/defproven-in Entry [id]
+  rec/checks
+  (may-enter [] (rec/fetch allowed id)))
+
+(deftest a-seal-by-source-follows-the-source-s-var
+  (let [other (fn [ks] (zipmap ks (repeat true)))
+        sel (rec/fetching other)
+        nested [(rec/union sel) (rec/except sel rec/pure)]]
+    (is (every? #(rec/selects-nothing? % Entry) (cons sel nested)))
+    (is (= :recognitum/selects-nothing
+           (try (rec/seal (->Entry 1) sel) nil (catch clojure.lang.ExceptionInfo e (:error (ex-data e))))))
+    (with-redefs [allowed other]
+      (is (not-any? #(rec/selects-nothing? % Entry) (cons sel nested)))
+      (is (rec/proves? (rec/seal (->Entry 1) sel) sel)))
+    (is (rec/selects-nothing? sel Entry))))
