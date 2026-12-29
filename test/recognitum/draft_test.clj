@@ -229,6 +229,33 @@
         (is (= #{::a ::b ::b-not-below-a} (rec/proven-checks d))
             "the group forgets the check it found failing, over the other run's pass")))))
 
+(rec/defproven Lone [a]
+  rec/checks
+  (a-listed [] (rec/fetch files a)))
+
+(deftest a-pass-found-before-a-failure-is-not-written-where-nothing-else-passes
+  (doseq [run [#(rec/check % ::a-listed)
+               #(first (rec/check-all [%] ::a-listed))
+               rec/seal]
+          failing [#(rec/recheck % ::a-listed)
+                   #(first (rec/check-all [%] ::a-listed))
+                   #(err (fn [] (rec/seal %)))]]
+    (reset! on-file #{0 7})
+    (let [d (assoc (rec/draft Lone) ::a 7)
+          entered (java.util.concurrent.CountDownLatch. 1)
+          release (java.util.concurrent.CountDownLatch. 1)]
+      (reset! hold (fn []
+                     (reset! hold nil)
+                     (.countDown entered)
+                     (.await release 10 java.util.concurrent.TimeUnit/SECONDS)))
+      (let [running (future (run d))]
+        (is (.await entered 10 java.util.concurrent.TimeUnit/SECONDS) "the run has its yes from the source")
+        (reset! on-file #{})
+        (is (= #{::a-listed} (set (keys (:failed (failing d))))) "another run fails meanwhile")
+        (.countDown release)
+        (is (some? (deref running 10000 nil)))
+        (is (= #{} (rec/proven-checks d)) "the later failure stays")))))
+
 (deftest a-memory-built-by-hand-around-the-type-proves-nothing-its-proof-does-not
   ;; Each memory claims every check passing on bad entries, with a proof that does not show
   ;; it: another sealed value, the bad entries themselves, and a draft of the type that no

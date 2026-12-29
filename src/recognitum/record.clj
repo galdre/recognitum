@@ -840,10 +840,13 @@
         type (make-type spec strategy define run-all runner vc dc unsealed?)
         parts (parts-of type strategy runner vc unsealed? current)
         {:keys [hot masks? removed]} parts
-        nothing (Memo. type nil #{} #{} nil (when masks? 0))
+        ;; a memory that shows nothing passing. Each write of a cell makes a new one, so that a
+        ;; run that started before the write finds, by identity, that the cell has changed
+        empty-memo (fn [] (Memo. type nil #{} #{} nil (when masks? 0)))
+        nothing (empty-memo)
         memo (fn [data ids]
                (if (empty? ids)
-                 nothing
+                 (empty-memo)
                  (let [m (proof/open h)
                        mask (mask-of hot ids)]
                    (proof/mark! h m (PassKey. data ids mask))
@@ -851,7 +854,7 @@
         ;; `memo` of the checks of `mask`, for a type with masks
         memo-m (fn [data ^long mask]
                  (if (zero? mask)
-                   nothing
+                   (empty-memo)
                    (let [m (proof/open h)
                          ids (set-of hot mask)]
                      (proof/mark! h m (PassKey. data ids mask))
