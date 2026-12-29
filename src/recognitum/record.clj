@@ -95,10 +95,9 @@
   [run inputs]
   (fn [value]
     (run (reduce-kv (fn [m k f]
-                      (let [x (try (f value)
-                                   (catch clojure.lang.ExceptionInfo e
-                                     (if (contains? (ex-data e) :recognitum.checks/absent) ::absent (throw e))))]
-                        (if (= ::absent x) m (assoc m k x))))
+                      (try (assoc m k (f value))
+                           (catch clojure.lang.ExceptionInfo e
+                             (if (contains? (ex-data e) :recognitum.checks/absent) m (throw e)))))
                     {} inputs))))
 
 (defn- present-only

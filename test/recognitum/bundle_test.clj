@@ -31,6 +31,18 @@
 (deftest an-input-whose-field-is-absent-is-absent
   (is (= {:absent :voter} (:data (::perms/may-cast (failed #(ballot/map->Ballot (dissoc row ::ballot/cast-by))))))))
 
+(rec/defchecks unset [state]
+  rec/checks
+  (no-state [] (rec/when-extant state (nil? state))))
+
+(rec/defproven Stated [state]
+  unset
+  (state [] state))
+
+(deftest an-input-of-any-value-is-present
+  (doseq [state [:other :recognitum.record/absent]]
+    (is (= {:data false :blocked #{}} (::no-state (failed #(->Stated state)))))))
+
 (deftest when-extant-skips-a-binding-as-passing
   (testing "no stored ballot box: the copy's checks pass without running"
     (is (contains? (rec/proven-checks (ballot/map->Ballot row)) ::perms/stored-may-cast)))
