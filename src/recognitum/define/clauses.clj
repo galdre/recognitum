@@ -22,8 +22,8 @@
 (defn sourced-reads
   "`form`, a body's `:form` as [[recognitum.body/analyze]] returns it, with the source of each
   `(&fetch src k)` and `(&fetch-each src ks)` written as `(recognitum.record.probe/sourced src)`,
-  so that a probe's overrides answer in the source's place. A quoted form is data and stays as it
-  is."
+  so that a probe's overrides answer in the source's place. A quoted form or a record literal is
+  data and stays as it is."
   [form]
   (cond (seq? form)
         (let [h (first form)
@@ -34,6 +34,7 @@
                         :else (apply list (map sourced-reads form)))]
           (if (and (meta form) (not (identical? out form))) (with-meta out (meta form)) out))
         (map-entry? form) (mapv sourced-reads form)
+        (record? form) form
         (coll? form) (into (empty form) (map sourced-reads) form)
         :else form))
 

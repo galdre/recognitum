@@ -632,3 +632,85 @@
 (deftest when-extant-and-defconcern-indent-as-when-does
   (is (= 1 (:style/indent (meta #'rec/when-extant))))
   (is (= 1 (:style/indent (meta #'rec/defconcern)))))
+
+(defrecord Account [id])
+
+(deftest a-record-literal-in-a-body-is-the-record
+  ;; read from a string, since the reader of layers-test takes no record literal
+  (binding [*ns* (the-ns 'recognitum.body-test)]
+    (eval (read-string "(rec/defproven Owned [owner]
+                          rec/checks
+                          (owner [] (= owner #recognitum.body_test.Account{:id 1}))
+                          (nested [] (record? (:in {:in #recognitum.body_test.Account{:id 1}}))))")))
+  (let [owned (ns-resolve 'recognitum.body-test '->Owned)]
+    (is (rec/sealed? (owned (->Account 1))))
+    (is (= #{::owner} (set (keys (:failed (err #(owned {:id 1}))))))
+        "a map with the record's entries is not the record")))
+
+(deftest a-record-literal-in-an-input-clause-is-the-record
+  (binding [*ns* (the-ns 'recognitum.body-test)]
+    (eval '(rec/defchecks owning [is-owner] rec/checks (owns [] is-owner)))
+    (eval (read-string "(rec/defproven Claimed [owner]
+                          owning
+                          (is-owner [] (= owner #recognitum.body_test.Account{:id 1})))")))
+  (let [claimed (ns-resolve 'recognitum.body-test '->Claimed)]
+    (is (rec/sealed? (claimed (->Account 1))))
+    (is (= #{::owns} (set (keys (:failed (err #(claimed {:id 1})))))))))
+
+(defrecord Anyone [])
+
+(deftest a-literal-of-a-record-with-no-fields-is-the-record
+  (binding [*ns* (the-ns 'recognitum.body-test)]
+    (eval '(rec/defchecks open-to [is-anyone] rec/checks (open [] is-anyone)))
+    (eval (read-string "(rec/defproven Public [owner]
+                          open-to
+                          (is-anyone [] (= owner #recognitum.body_test.Anyone{}))
+                          rec/checks
+                          (owner [] (= owner #recognitum.body_test.Anyone{})))")))
+  (let [public (ns-resolve 'recognitum.body-test '->Public)]
+    (is (rec/sealed? (public (->Anyone))))
+    (is (= #{::owner} (set (keys (:failed (err #(public {})))))))))
+
+(deftest a-record-literal-that-holds-a-field-or-a-local-is-refused
+  (let [literal #(read-string (str "#recognitum.body_test.Account{:id " % "}"))
+        refused (fn [type-name body]
+                  (:message (ex-data (refusal-of (list 'rec/defproven type-name '[n] 'rec/checks (list 'same [] body))))))
+        said (fn [s record]
+               (str s " is used in a record literal, which is a constant and would hold the symbol " s
+                    ", not its value. Call the record's constructor instead: " (pr-str record)))]
+    (is (= (said "n" (literal "n")) (refused 'HoldsField (list '= 'n (literal "n")))))
+    (is (= (said "n" (literal "[n]")) (refused 'HoldsNested (list '= 'n (literal "[n]")))))
+    (is (= (said "l" (literal "l")) (refused 'HoldsLocal (list 'let '[l n] (list '= 'l (literal "l"))))))
+    (is (= (said "outer" (literal "outer"))
+           (:message (ex-data (refusal-of (list 'let '[outer 1]
+                                                (list 'rec/defproven 'HoldsOuter '[n] 'rec/checks
+                                                      (list 'same [] (list '= 'n (literal "outer")))))))))
+        "a local of the code around the definition")
+    (is (nil? (refused 'HoldsSymbol (list '= 'n (literal "other")))) "another symbol is data")))
+
+(deftest a-record-literal-keeps-its-metadata-and-is-a-case-constant
+  (binding [*ns* (the-ns 'recognitum.body-test)]
+    (eval (read-string "(rec/defproven Matched [owner]
+                          rec/checks
+                          (marked [] (every? (comp :marked meta)
+                                             [^:marked #recognitum.body_test.Account{:id 1}
+                                              ^:marked #recognitum.body_test.Anyone{}]))
+                          (owner [] (case owner
+                                      (#recognitum.body_test.Account{:id 1} #recognitum.body_test.Anyone{}) true
+                                      false)))")))
+  (let [matched (ns-resolve 'recognitum.body-test '->Matched)]
+    (is (every? #(rec/sealed? (matched %)) [(->Account 1) (->Anyone)]))
+    (doseq [m [{:id 1} {}]]
+      (is (= #{::owner} (set (keys (:failed (err #(matched m))))))))))
+
+(deftest a-recur-that-a-record-literal-holds-is-data
+  (binding [*ns* (the-ns 'recognitum.body-test)]
+    (eval (read-string "(rec/defproven Looped [n]
+                          rec/checks
+                          (same [] (loop [i 0]
+                                     (if (zero? i)
+                                       (= n #recognitum.body_test.Account{:id (recur 1)})
+                                       (rec/fetch on-file i)))))")))
+  (let [looped (ns-resolve 'recognitum.body-test '->Looped)]
+    (is (rec/sealed? (looped (->Account '(recur 1)))))
+    (is (= #{::same} (set (keys (:failed (err #(looped 1)))))))))

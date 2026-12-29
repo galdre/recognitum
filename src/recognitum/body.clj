@@ -407,12 +407,24 @@
                 (same (apply list (walk-all ctx form))))
             (walk ctx x)))))))
 
+(defn- walk-record
+  "The record literal `r` as it stands: a constant to the compiler, whatever it holds. Refuses one
+  that holds a reserved name, or the name of a field or a local, which would stand for the symbol
+  and not for its value."
+  [ctx r]
+  (refuse-reserved-in! ctx r)
+  (when-let [s (some #(when (contains? (:env ctx) %) %) (tree-seq coll? seq r))]
+    (fail! ctx (str s " is used in a record literal, which is a constant and would hold the symbol " s
+                    ", not its value. Call the record's constructor instead: " (pr-str r))))
+  r)
+
 (defn- walk [ctx form]
   (some->> (meta form) (refuse-reserved-in! ctx))
   (cond
     (symbol? form)    (walk-sym ctx form)
     (seq? form)       (if (empty? form) form (walk-seq ctx form))
     (map-entry? form) (vec (walk-all ctx form))
+    (record? form)    (walk-record ctx form)
     (vector? form)    (with-meta (walk-all ctx form) (meta form))
     (map? form)       (with-meta (into {} (map (fn [[k v]] [(walk ctx k) (walk ctx v)])) form) (meta form))
     (set? form)       (with-meta (set (walk-all ctx form)) (meta form))
@@ -522,8 +534,8 @@
 
 (defn- with-reads
   "`form`, an output of [[analyze]], with each `(&field k)` written as a [[read-input]] of `k`
-  from the value `v`, and each `(&extant? k)` as `(contains? v k)`. A quoted form stays as it
-  is; anywhere else, a read form is one that the walk wrote."
+  from the value `v`, and each `(&extant? k)` as `(contains? v k)`. A quoted form or a record
+  literal stays as it is; anywhere else, a read form is one that the walk wrote."
   [v form]
   (cond
     (seq? form)
@@ -534,6 +546,7 @@
             :else           (let [out (apply list (map #(with-reads v %) form))]
                               (if (meta form) (with-meta out (meta form)) out))))
     (map-entry? form) (mapv #(with-reads v %) form)
+    (record? form)    form
     (coll? form)      (into (empty form) (map #(with-reads v %)) form)
     :else             form))
 

@@ -454,6 +454,8 @@ Refused in a body:
   `deftype` that has a field's name;
 - a field named where the compiler evaluates it and the body does not, such as metadata on a
   collection;
+- a field or a local named inside a record literal, such as `#my.ns.User{:id id}`, which is a
+  constant and would hold the symbol: call the record's constructor, as in `(->User id)`;
 - the names `&field`, `&fetch`, `&fetch-each` and `&extant?`, which the library keeps for
   itself.
 

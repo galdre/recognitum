@@ -32,6 +32,7 @@
                   (cond (contains? '#{quote fn* reify* deftype*} op) false
                         (read-kind form) true
                         :else (boolean (some has-read? form))))
+    (record? form) false
     (coll? form) (boolean (some has-read? form))
     :else false))
 
@@ -44,6 +45,7 @@
                   (cond (contains? '#{quote fn* reify* deftype* loop*} op) false
                         (= 'recur op) true
                         :else (boolean (some has-free-recur? form))))
+    (record? form) false
     (coll? form) (boolean (some has-free-recur? form))
     :else false))
 

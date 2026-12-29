@@ -42,7 +42,7 @@
 (defn- with-fields
   "`form` with each `(&field k)` replaced by a read of field `k` of the checked value, and each
   `(&extant? k)` by a test of whether the value holds `k`. The walk tracks no bindings: outside
-  a quoted form, a list headed by `&field` or `&extant?` is always a read."
+  a quoted form or a record literal, a list headed by `&field` or `&extant?` is always a read."
   [form]
   (cond
     (seq? form)
@@ -53,6 +53,7 @@
             :else           (let [out (apply list (map with-fields form))]
                               (if (meta form) (with-meta out (meta form)) out))))
     (map-entry? form) (mapv with-fields form)
+    (record? form)    form
     (coll? form)      (into (empty form) (map with-fields) form)
     :else             form))
 
