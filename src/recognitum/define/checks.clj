@@ -143,14 +143,15 @@
      :run (compile-body (sourced-reads form))}))
 
 (defn- bundle-checks-of
-  "The checks that `bindings` bring, each bundle's in its order, less those whose ids are in
-  `overridden`. Each check reads the fields that its inputs read, and runs the bundle's check on
-  the inputs that its binding's local holds; `input-sym` names that local."
+  "The checks that `bindings` bring, each bundle's in its order, less those in `overridden`, a set
+  of `[bundle-name check-id]`. Each check reads the fields that its inputs read, and runs the
+  bundle's check on the inputs that its binding's local holds; `input-sym` names that local."
   [bindings overridden key-of input-sym]
   (vec (for [{:keys [bundle sym inputs gate]} bindings
              n (:order bundle)
              :let [c (get-in bundle [:checks n])]
-             :when (not (overridden (:id c)))]
+             ;; the bundle's name too: two bundles of one namespace may each have a check of one id
+             :when (not (overridden [sym (:id c)]))]
          {:id (:id c) :doc (:doc c) :concerns (:concerns c) :waits (:waits c) :gate gate
           :reads (cond-> (set (map key-of (mapcat #(get-in inputs [% :reads]) (:input-reads c))))
                    gate (conj gate))
@@ -194,7 +195,7 @@
                                       :compile-body compile-body}
                                      %)
                          own)
-        overridden (set (keep #(when (:override-of %) (:id %)) own-checks))
+        overridden (set (for [{:keys [override-of id]} own-checks :when override-of] [override-of id]))
         input-sym (into {} (map-indexed (fn [i b] [(:sym b) (gensym (str "inputs" i))])) bindings)
         bundle-checks (bundle-checks-of bindings overridden key-of input-sym)
         all (into own-checks bundle-checks)

@@ -246,3 +246,22 @@
   (is (= "bodiless has no body"
          (refusal '(rec/defchecks override-then-bodiless [id] rec/checks
                      ^:override (always [] (some? id)) (bodiless []))))))
+
+(deftest an-override-replaces-no-check-of-another-bundle
+  ;; two bundles of one namespace can each have a check of one name, so of one id: the second
+  ;; bundle's var replaces the first's, with a warning
+  (let [n (create-ns (gensym "recognitum.bundle-test.same-name"))]
+    (try
+      (binding [*ns* n, *err* (java.io.StringWriter.)]
+        (refer-clojure)
+        (require '[recognitum.core :as rec])
+        (eval '(rec/defchecks one [i] rec/checks (small [] (< i 10))))
+        (eval '(rec/defchecks two [j] rec/checks (small [] (< j 100))))
+        (let [in-n #(symbol (str (ns-name n)) %)
+              override (list (with-meta (in-n "small") {:override true}) [] '(< b 1000))]
+          (is (= (str "two checks are named :" (in-n "small"))
+                 (refusal (list 'rec/defproven 'SameNamed '[a b]
+                                (in-n "one") '(i [] a)
+                                (in-n "two") '(j [] b)
+                                'rec/checks override))))))
+      (finally (remove-ns (ns-name n))))))
