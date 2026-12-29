@@ -18,7 +18,7 @@ and may select none.
 | `rec/shape` | Every shape check: each check named after a field. |
 | `rec/pure` | Every check that reads no source. |
 | `(rec/fetching source)` | The checks that read `source`. |
-| `(rec/reading k)` | The checks that read the field whose key is `k`, directly or through an input of a bundle. |
+| `(rec/reading k)` | The checks that read the field whose key is `k`, directly or through an input of a bundle. The check named after an optional field reads that field, whatever its body reads. |
 | `(rec/union s ...)` | What any of its arguments selects. `(rec/union)` selects nothing. |
 | `(rec/except s x ...)` | What `s` selects, less what each later argument selects. |
 | A context: a var that `rec/defcontext` defined | What the selection it holds selects. |

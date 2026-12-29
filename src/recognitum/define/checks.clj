@@ -119,7 +119,7 @@
   clause with `:override` replaces the check of a bound bundle that its qualified name names: it
   keeps that check's id, adds that check's concerns to its own, and takes its binding's
   `:when-extant` field."
-  [{:keys [fctx fsyms own-names bound gate-of tname key-of compile-body]}
+  [{:keys [fctx fsyms optional own-names bound gate-of tname key-of compile-body]}
    {:keys [name waits body override? concerns line doc]}]
   (let [cctx (assoc fctx :line line :fetch? true)
         target (cond
@@ -134,11 +134,16 @@
                  :else nil)
         wait-ids (own-wait-ids cctx own-names key-of tname bound name waits)
         {:keys [form reads sources fetches?]} (body/analyze (assoc cctx :clause (str "check " name)) body)
-        gate (when target (gate-of (:bundle target)))]
+        gate (when target (gate-of (:bundle target)))
+        shape-of (when (and (simple-symbol? name) (fsyms name)) (key-of name))]
     {:id (if target (:id target) (key-of name)) :doc doc
      :concerns (into concerns (:concerns target)) :waits wait-ids :override-of (:bundle target) :gate gate
-     :shape-of (when (and (simple-symbol? name) (fsyms name)) (key-of name))
-     :reads (cond-> (set (map key-of reads)) gate (conj gate))
+     :shape-of shape-of
+     ;; the shape check of an optional field runs only where the field is present, so it reads
+     ;; the field whether or not its body does
+     :reads (cond-> (set (map key-of reads))
+              gate (conj gate)
+              (optional name) (conj shape-of))
      :sources sources :fetches? fetches?
      :run (compile-body (sourced-reads form))}))
 
@@ -188,7 +193,7 @@
         bound (set (map :sym bindings))
         own (mapv #(parse-clause ctx %) (mapcat :clauses own-secs))
         _ (refuse-duplicates! ctx "clauses" (map :name own))
-        own-checks (mapv #(own-check {:fctx fctx :fsyms fsyms :tname tname :key-of key-of
+        own-checks (mapv #(own-check {:fctx fctx :fsyms fsyms :optional optional :tname tname :key-of key-of
                                       :own-names (set (filter simple-symbol? (map :name own)))
                                       :bound bound :gate-of (into {} (map (juxt :sym :gate)) bindings)
                                       :compile-body compile-body}
