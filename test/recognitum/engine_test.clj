@@ -4,7 +4,7 @@
   `clojure.walk/macroexpand-all`, as the record layer expands them before the engine sees it,
   and reads a field as the record layer writes the read, `(&field k)`."
   (:require
-   [clojure.test :refer [deftest is]]
+   [clojure.test :refer [deftest is testing]]
    [clojure.walk :as walk]
    [recognitum.engine :as e]
    [recognitum.engine.runner :as runner]
@@ -239,3 +239,69 @@
                         (try ((runner/runner eng [id]) {:k 1} nil) nil
                              (catch clojure.lang.ExceptionInfo x x))))
           (str id ": the same signal thrown there passes through")))))
+
+;;; ------------------------------------------------------------- keys of a source
+
+(defrecord User [id])
+(defrecord Group [id])
+
+(defn user-src [ks] (swap! calls conj ks) (zipmap ks (map #(instance? User %) ks)))
+
+(deftest records-of-two-types-with-equal-fields-are-two-keys
+  (let [user (->User 1)
+        group (->Group 1)]
+    (reset! calls [])
+    (is (= [{:failed {:group false} :blocked #{}}]
+           (run1 {:user  {:after #{} :body '(&fetch user-src (&field :user))}
+                  :group {:after #{} :body '(&fetch user-src (&field :group))}}
+                 [{:user user :group group}])))
+    (is (= [#{user group}] (map set @calls)) "one call, with both keys")
+    (is (= [{:failed {} :blocked #{}} {:failed {:k false} :blocked #{}}]
+           (run1 {:k {:after #{} :body '(&fetch user-src (&field :k))}} [{:k user} {:k group}]))
+        "in two values of one run")
+    (is (= [{:failed {:ks {user true, group false}} :blocked #{}}]
+           (run1 {:ks {:after #{} :body '(&fetch-each user-src (&field :ks))}} [{:ks [user group]}]))
+        "in one fetch-each")))
+
+(deftest numbers-that-are-equal-are-one-key
+  (reset! calls [])
+  (is (= (repeat 4 {:failed {} :blocked #{}})
+         (run1 {:k {:after #{} :body '(= 1 (&fetch same-src (&field :k)))}}
+               [{:k 1} {:k (int 1)} {:k 1N} {:k (biginteger 1)}])))
+  (is (= [[1]] @calls))
+  (testing "past the range of a long"
+    (let [big 100000000000000000000N]
+      (reset! calls [])
+      (is (= (repeat 2 {:failed {} :blocked #{}})
+             (run1 {:k {:after #{} :body '(= 100000000000000000000N (&fetch same-src (&field :k)))}}
+                   [{:k big} {:k (biginteger big)}])))
+      (is (= [[big]] @calls)))))
+
+(deftest a-key-that-is-not-equal-to-itself-is-asked-for-once
+  (doseq [ks [[##NaN] (vector-of :double ##NaN)]]
+    (reset! calls [])
+    (is (= [{:failed {} :blocked #{}}]
+           (run1 {:ks {:after #{} :body '(= 1 (count (&fetch-each same-src (&field :ks))))}} [{:ks ks}])))
+    (is (= 1 (count @calls))))
+  (testing "by the single reads of two values, each with a NaN of its own"
+    (reset! calls [])
+    (is (= (repeat 2 {:failed {} :blocked #{}})
+           (run1 {:k {:after #{} :body '(do (&fetch same-src (&field :k)) true)}}
+                 [{:k (Double. Double/NaN)} {:k (Double. Double/NaN)}])))
+    (is (= [1] (map count @calls)))))
+
+(defrecord Allows [id] clojure.lang.IFn (invoke [_ ks] (swap! calls conj ks) (zipmap ks (repeat true))))
+(defrecord Refuses [id] clojure.lang.IFn (invoke [_ ks] (swap! calls conj ks) (zipmap ks (repeat false))))
+
+(def allows (->Allows 1))
+(def also-allows (->Allows 1))
+(def refuses (->Refuses 1))
+
+(deftest records-of-two-types-with-equal-fields-are-two-sources
+  (reset! calls [])
+  (is (= [{:failed {:refused false} :blocked #{}}]
+         (run1 {:allowed {:after #{} :body '(&fetch allows (&field :k))}
+                :again   {:after #{} :body '(&fetch also-allows (&field :k))}
+                :refused {:after #{} :body '(&fetch refuses (&field :k))}}
+               [{:k 1}])))
+  (is (= [[1] [1]] @calls) "sources that are equal share one call"))

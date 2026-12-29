@@ -34,8 +34,8 @@
   (invoke [_ ks] (f ks))
   (applyTo [_ args] (apply f args))
   Object
-  (equals [_ o] (and (instance? Overridden o) (java.util.Objects/equals f (.-f ^Overridden o))))
-  (hashCode [_] (java.util.Objects/hashCode f))
+  (equals [_ o] (and (instance? Overridden o) (= f (.-f ^Overridden o))))
+  (hashCode [_] (hash f))
   (toString [_] (str src)))
 
 (def ^:private none (Object.))
@@ -123,7 +123,8 @@
         datas (mapv entries field-maps)
         engine (:engine type)
         jobs (mapv (fn [d] [engine d assumed]) datas)
-        o (not-empty overrides)
+        ;; a Java map would find an override with `.equals`, a Clojure map finds it with `=`
+        o (not-empty (if (map? overrides) overrides (into {} overrides)))
         results (cond (and (nil? o) (nil? *overrides*)) ((:run-all type) jobs)
                       (nil? o) (binding [*overrides* nil] ((:run-all type) jobs))
                       :else (mapv named-sources (binding [*overrides* o] ((:run-all type) jobs))))

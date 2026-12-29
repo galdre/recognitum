@@ -47,7 +47,9 @@ One call that runs checks is one **run**. A check may **wait** on other checks, 
 in its wait vector: it runs only after they have passed. Within one run that does not throw:
 
 - A source is asked for a key at most once, and each call of it passes distinct keys. Two
-  checks, or two values, that read one key of one source share the answer.
+  checks, or two values, that read one key of one source share the answer. Keys are compared
+  as a Clojure hash map compares them, so records of two types are two keys, even where their
+  fields are equal.
 - A source is asked for exactly the keys of the reads that running checks reach. A read in a
   branch that is not taken asks nothing, and neither does a read in a check that does not run.
 - A source is called no more times than the longest chain of reads along any path of waits,

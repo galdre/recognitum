@@ -823,3 +823,33 @@
     (is (vector? answers))
     (is (true? (get answers 0)))
     (is (map? (get answers 1)))))
+
+(defrecord Allowing [id] clojure.lang.IFn (invoke [_ ks] (zipmap ks (repeat true))))
+(defrecord Refusing [id] clojure.lang.IFn (invoke [_ ks] (zipmap ks (repeat false))))
+
+(defn- owners [ks] (zipmap ks (repeat true)))
+(defn- editors [ks] (zipmap ks (repeat true)))
+
+(rec/defproven Shared [a]
+  rec/checks
+  (owned [] (rec/fetch owners a))
+  (edited [] (rec/fetch editors a)))
+
+(deftest overrides-of-two-record-types-with-equal-fields-answer-apart-test
+  (is (= #{::edited}
+         (set (keys (:failed (rec/probe Shared {::a 1} rec/every
+                                        {owners (->Allowing 1) editors (->Refusing 1)})))))))
+
+(def allowing (->Allowing 1))
+
+(rec/defproven Allowed [a]
+  rec/checks
+  (allowed [] (rec/fetch allowing a)))
+
+(deftest an-override-of-a-record-reaches-no-equal-record-of-another-type-test
+  (let [refusing (->Refusing 1)]
+    (doseq [overrides [{refusing refusing} (java.util.HashMap. {refusing refusing})]]
+      (is (true? (rec/probe Allowed {::a 1} rec/every overrides))))
+    (is (= #{::allowed}
+           (set (keys (:failed (rec/probe Allowed {::a 1} rec/every
+                                          (java.util.HashMap. {allowing refusing})))))))))
