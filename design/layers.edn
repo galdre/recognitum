@@ -104,6 +104,7 @@
                                                       recognitum.record.views}
          recognitum.key-class-test                  #{recognitum.proof recognitum.proof.key-class
                                                       recognitum.proof.key-class.emit}
+         recognitum.plain-keys-test                 #{recognitum.core}
          recognitum.protocol-test                   #{recognitum.core}
          ;; forges memories of defproven-in values to show that they prove nothing
          recognitum.proven-in-test                  #{recognitum.core recognitum.proof recognitum.proof.key-class

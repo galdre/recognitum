@@ -8,7 +8,7 @@
    [clojure.string :as str]
    [recognitum.body :as body :refer [fail!]]
    [recognitum.define.bundles :refer [input-key]]
-   [recognitum.define.clauses :refer [checks-marker? kind-of parse-clause place-meta! refuse-duplicates!
+   [recognitum.define.clauses :refer [checks-marker? id-of kind-of parse-clause place-meta! refuse-duplicates!
                                       resolve-var sourced-reads topo-check! words]]
    [recognitum.define.methods :refer [head-refusal]]
    [recognitum.record :as record]))
@@ -92,12 +92,12 @@
     waited on.
 
   Refuses any other wait."
-  [cctx own-names key-of tname bound name waits]
+  [cctx own-names tname bound name waits]
   (set (mapcat (fn [w]
                  (cond
                    (simple-symbol? w)
                    (if (own-names w)
-                     [(key-of w)]
+                     [(id-of w)]
                      (let [v (resolve-var w)
                            kind (kind-of v)]
                        (fail! cctx (str "wait " w " of " name " is not a check of " tname
@@ -132,10 +132,10 @@
                  (qualified-symbol? name)
                  (fail! cctx (str name " is qualified: write ^:override on the clause to replace that bundle check"))
                  :else nil)
-        wait-ids (own-wait-ids cctx own-names key-of tname bound name waits)
+        wait-ids (own-wait-ids cctx own-names tname bound name waits)
         {:keys [form reads sources fetches?]} (body/analyze (assoc cctx :clause (str "check " name)) body)
         gate (when target (gate-of (:bundle target)))]
-    {:id (if target (:id target) (key-of name)) :doc doc
+    {:id (if target (:id target) (id-of name)) :doc doc
      :concerns (into concerns (:concerns target)) :waits wait-ids :override-of (:bundle target) :gate gate
      :shape-of (when (and (simple-symbol? name) (fsyms name)) (key-of name))
      :reads (cond-> (set (map key-of reads)) gate (conj gate))

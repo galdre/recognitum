@@ -107,7 +107,8 @@
   - A field's key is the keyword in this namespace named after it, as `::take`. A field marked
     `^:optional` may be absent; every other field must be present, and a field that holds nil
     is present. `map->T` takes a map from field keys to values; `->T` takes every field, in
-    order.
+    order. `^:plain-keys` on `T` makes each key the keyword with no namespace, as `:take`; the
+    ids of the checks stay keywords in this namespace.
   - A checks section is `rec/checks`, at most once, then the type's own clauses; or a bundle
     var, then one `(input [] body)` clause per input of the bundle. An input clause's body is
     an expression of the fields, and the definition is refused where that body reads a

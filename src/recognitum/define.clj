@@ -111,11 +111,11 @@
   (refuse-duplicates! ctx "fields" fields))
 
 (defn- refuse-name-clash!
-  "Refuses type `tname` where one of its `fields` or of its checks `all` has the id of a concern:
-  a concern, a check and a field of one namespace do not share a name."
-  [ctx tname fields key-of all]
+  "Refuses type `tname` where one of its `fields` or of its checks `all` has the name of a concern:
+  a concern, a check and a field of one namespace do not share a name, whatever the field's key."
+  [ctx tname fields all]
   (when-let [[what id] (first (filter (comp concern-id? second)
-                                      (concat (for [f fields] ["field" (key-of f)])
+                                      (concat (for [f fields] ["field" (id-of f)])
                                               (for [c all] ["check" (:id c)]))))]
     (fail! ctx (str "the " what " " (name id) " of " tname " has the id of a concern, " id ": a concern,"
                     " a check and a field of one namespace do not share a name. Rename the " what
@@ -158,7 +158,8 @@
 
 (defn defproven
   "The expansion of `(rec/defproven T [fields] sections... method-sections...)`, given the
-  macro's `&env` as `env` and the sections as `forms`. `opts` holds:
+  macro's `&env` as `env` and the sections as `forms`. Where the metadata of `tname` holds a true
+  `:plain-keys`, the fields' keys have no namespace. `opts` holds:
 
   - `:compile-body`, `:read-macros` and `:checks-marker`, as
     [[recognitum.define.bundles/defchecks]] takes them;
@@ -178,7 +179,8 @@
              :read-macros read-macros}
         _ (check-name-and-fields! ctx tname fields unsealed)
         fsyms (set fields)
-        key-of id-of
+        ;; `key-of` gives a field's key; the id of a check, a field's shape check included, is always `id-of`.
+        key-of (if (:plain-keys (meta tname)) keyword id-of)
         optional (set (filter #(:optional (meta %)) fields))
         field-map (into {} (for [f fields] [f (key-of f)]))
         fctx (assoc ctx :fields field-map :required (set/difference fsyms optional))
@@ -194,7 +196,7 @@
                                     (if (:protocol s) (:on-interface @(:protocol s)) (:class s)))))
         _ (some->> (record/refusal strategy interfaces (map :sig methods)) (refuse-definition! ctx tname methods))
         [bindings input-sym all] (type-checks ctx fctx sections checks-marker fsyms optional key-of tname compile-body)
-        _ (refuse-name-clash! ctx tname fields key-of all)
+        _ (refuse-name-clash! ctx tname fields all)
         t (gensym "type")
         factories (emit-factories tname fields
                                   (if unsealed
@@ -261,7 +263,8 @@
   (when (simple-symbol? tname)
     (let [id (id-of tname)]
       (when-let [[t what] (first (for [[tn ty] (sort-by (comp str key) (types/current-types))
-                                       :let [what (cond (some #(= id (:key %)) (:fields ty)) "field"
+                                       :let [what (cond (and (= (namespace id) (namespace tn))
+                                                             (some #(= tname (:sym %)) (:fields ty))) "field"
                                                         (contains? (:ids ty) id) "check")]
                                        :when what]
                                    [tn what]))]

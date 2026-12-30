@@ -8,6 +8,7 @@ takes and everything it refuses. Until the section
 ```text
 (rec/defproven T [field ...] checks-section ... method-section ...)
 
+T                a plain symbol, or ^:plain-keys and a plain symbol
 field            a plain symbol, or ^:optional and a plain symbol
 checks-section   rec/checks clause ...
                  bundle input-clause ...
@@ -102,7 +103,8 @@ or another class, in the namespace.
 The fields are a vector of one or more plain symbols, each written once.
 
 - **A field's key** is the keyword in the defining namespace that is named after the field:
-  `::grams` for `grams`.
+  `::grams` for `grams`. Where the type's name is marked `^:plain-keys`, it is the keyword with
+  no namespace, `:grams`: [Plain keys](#plain-keys).
 - **A field marked `^:optional` may be absent.** Every other field is **required**: it must be
   present. A field that holds `nil` is present. [absence-and-nil.md](absence-and-nil.md) states
   what each function does where a field is absent.
@@ -126,6 +128,27 @@ The fields are a vector of one or more plain symbols, each written once.
 [(refused? (wide 'Tray 251)) (refused? (wide 'Tray 250))]
 ;; => [true false]
 ```
+
+### Plain keys
+
+Mark the type's name `^:plain-keys` to give every field a key with no namespace. The ids of the
+checks keep theirs, so `:grams` names the field and `::grams` names its shape check:
+
+```clojure
+(rec/defproven ^:plain-keys Roll [grams]
+  rec/checks
+  (grams [] (pos-int? grams))
+  (light [] "a roll weighs at most 100 g" (<= grams 100)))
+
+(let [{:keys [grams]} (map->Roll {:grams 80})] grams)
+;; => 80
+(map->Roll {::grams 80})
+;; ExceptionInfo: bakery.loaf/Roll has no field :bakery.loaf/grams. Its fields: :grams
+(rec/checks-of (rec/reading :grams) Roll)
+;; => #{::grams ::light}
+```
+
+Two types with plain keys may have equal keys, so a value of one can equal a value of the other.
 
 ## Sections
 
